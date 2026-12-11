@@ -1,0 +1,229 @@
+// main program (p5.js)
+
+let circuit;
+let sim = null;
+let dragging = false;
+
+// panning offset of the circuit
+let accumX = 0;
+let accumY = 0;
+let offsetX = 0;
+let offsetY = 0;
+
+// short message shown at the top of the screen
+let statusMessage = "";
+let statusTime = 0;
+
+const HELP_TEXT =
+  "S: simulate · R: rotate · Esc: cancel · Enter: end wire · Right-click: add node · Middle-drag: pan · Hover + T/V/C: find values";
+
+function setStatus(msg) {
+  statusMessage = msg;
+  statusTime = millis();
+}
+
+function setup() {
+  const cnv = createCanvas(windowWidth, windowHeight);
+  // right click places nodes and middle click pans, so turn off the browser's own actions for them
+  cnv.elt.addEventListener("contextmenu", (e) => e.preventDefault());
+  cnv.elt.addEventListener("mousedown", (e) => {
+    if (e.button === 1) e.preventDefault();
+  });
+  circuit = new Circuit();
+}
+
+function windowResized() {
+  resizeCanvas(windowWidth, windowHeight);
+  circuit.layout();
+}
+
+function draw() {
+  background(255);
+
+  // update and show circuit
+  circuit.update();
+  circuit.showCircuit();
+  circuit.showHoverInfo();
+
+  // input box goes on top of everything
+  if (activePopup) {
+    activePopup.show();
+  } else {
+    noStroke();
+    fill(120);
+    textSize(13);
+    textAlign(CENTER, CENTER);
+    text(HELP_TEXT, width / 2, 14);
+  }
+
+  if (statusMessage && millis() - statusTime < 4000) {
+    noStroke();
+    fill(180, 0, 0);
+    textSize(16);
+    textAlign(CENTER, CENTER);
+    text(statusMessage, width / 2, 85);
+  }
+
+  // drag screen around
+  if (dragging) {
+    offsetX += mouseX - pmouseX;
+    offsetY += mouseY - pmouseY;
+    accumX = offsetX;
+    accumY = offsetY;
+  }
+}
+
+// convert the drawn circuit and simulate it, asking for the length and time step if it is time based
+function startSimulation() {
+  const conv = new Converter(circuit);
+  sim = new Simulator(conv.convert());
+  if (sim.staticCircuit) {
+    runSimulation(NaN, NaN);
+  } else {
+    askNumber("How long should the simulation run", "s", (maxTime) => {
+      askNumber("How long should the time increment be", "s", (dt) => runSimulation(maxTime, dt));
+    });
+  }
+}
+
+function runSimulation(maxTime, dt) {
+  if (!sim.staticCircuit && !(maxTime > 0 && dt > 0)) {
+    setStatus("Simulation length and time increment must be greater than 0");
+    return;
+  }
+
+  const results = sim.solve(maxTime, dt);
+  if (!results || results.length === 0) {
+    setStatus("Unable to simulate circuit");
+    return;
+  }
+
+  const placed = circuit.components.filter((comp) => !comp.beingPlaced);
+
+  if (sim.staticCircuit) {
+    // set voltage and current of each resistor
+    for (const comp of placed) {
+      if (comp.type !== "Resistor") continue;
+      const node1 = comp.node1.labelIndex - 1;
+      const node2 = comp.node2.labelIndex - 1;
+      let voltage = 0;
+      if (node1 >= 0) voltage += results[node1];
+      if (node2 >= 0) voltage -= results[node2];
+      comp.voltage = voltage;
+      comp.current = voltage / comp.value;
+      comp.simulated = true;
+    }
+    setStatus("");
+    return;
+  }
+
+  // time based circuit
+  const g = sim.g;
+  const n = sim.stride;
+  const N = sim.numPoints;
+  const flat = sim.flat;
+  for (const comp of placed) {
+    if (comp.type === "Battery") continue;
+    const node1 = comp.node1.labelIndex - 1;
+    const node2 = comp.node2.labelIndex - 1;
+    const voltages = new Float64Array(N);
+    const currents = new Float64Array(N);
+    const times = new Float64Array(N);
+
+    // loop through time in simulation
+    for (let k = 0; k < N; k++) {
+      const base = k * n;
+      // voltage of component is the difference between its two nodes
+      let voltage = 0;
+      if (node1 >= 0) voltage += flat[base + node1];
+      if (node2 >= 0) voltage -= flat[base + node2];
+      voltages[k] = voltage;
+
+      if (comp.type === "Capacitor") {
+        // derivative of voltage * capacitance
+        currents[k] = k >= 1 ? (comp.value * (voltage - voltages[k - 1])) / sim.dts[k] : 0;
+      } else if (comp.type === "Resistor") {
+        // ohms law
+        currents[k] = voltage / comp.value;
+      } else if (comp.type === "Inductor") {
+        // inductor currents are unknowns in the simulation itself
+        currents[k] = flat[base + comp.id + g.size + g.numBatteries - 1];
+      }
+      times[k] = sim.timeList[k];
+    }
+
+    comp.voltages = voltages;
+    comp.currents = currents;
+    comp.times = times;
+    comp.simulatedTransient = true;
+    comp.simulated = false;
+    comp.valFound = false;
+    comp.chart = new Chart(600, 300);
+    comp.chart.setArrays(currents, times, "Current Vs Time");
+    comp.chart.setArrays(voltages, times, "Voltage Vs Time");
+  }
+
+  if (sim.hitLimit) {
+    setStatus(`Data point limit reached: simulation stopped at ${formatValue(sim.timeList[N - 1], 3)}s`);
+  } else {
+    setStatus("");
+  }
+}
+
+function mousePressed() {
+  if (activePopup) return;
+  if (mouseButton === CENTER) {
+    dragging = true;
+    return false;
+  }
+  circuit.handleMousePressed();
+}
+
+function mouseReleased() {
+  if (mouseButton === CENTER && dragging) {
+    // lock to grid when released
+    dragging = false;
+    accumX = Math.round(offsetX / gridSize) * gridSize;
+    accumY = Math.round(offsetY / gridSize) * gridSize;
+    offsetX = accumX;
+    offsetY = accumY;
+  }
+}
+
+// returning false stops the browser's default action for keys this program uses
+function keyPressed() {
+  if (activePopup) {
+    return activePopup.handleKey(key, keyCode) ? false : undefined;
+  }
+  if (keyCode === ESCAPE) {
+    circuit.handleEscape();
+    return false;
+  }
+  if (keyCode === ENTER) {
+    circuit.handleEnter();
+    return false;
+  }
+  if (keyIsDown(CONTROL) || keyIsDown(91) || keyIsDown(93)) return; // leave browser shortcuts alone
+
+  const k = key.toLowerCase();
+  if (k === "s") {
+    startSimulation();
+    return false;
+  }
+  if (k === "r") {
+    circuit.rotatePlacing();
+    return false;
+  }
+  if (k === "t" || k === "v" || k === "c") {
+    const comp = circuit.hoveredComponent(true);
+    if (!comp) return;
+    if (k === "t") {
+      askNumber("What time would you like the values of?", "s", (v) => comp.findValueAtTime(v));
+    } else if (k === "v") {
+      askNumber("What voltage would you like the time of?", "V", (v) => comp.findTimeAtVoltage(v));
+    } else {
+      askNumber("What current would you like the time of?", "A", (v) => comp.findTimeAtCurrent(v));
+    }
+    return false;
+  }
+}

@@ -5,6 +5,12 @@ All code is provided broken down into general categorized files, most of these f
 
 You can find more about the program on my [website](https://landodoughty.github.io/projects/circuitSim/index.html).
 
+# BROWSER VERSION
+
+The [web/](web/) folder contains a JavaScript port of the program built on [p5.js](https://p5js.org/) (the JavaScript version of Processing). No Java or Processing install is needed: open `web/index.html` in a browser (an internet connection is needed the first time to load p5.js), or host the `web/` folder on any static site such as GitHub Pages.
+
+Each `.js` file in `web/js/` corresponds to the `.pde` file of the same name. Controls are the same as below; a short reminder of them is shown at the top of the page.
+
 # USING THE PROGRAM
 
 **Placing Components**
