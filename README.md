@@ -7,7 +7,7 @@ You can find more about the program on my [website](https://landodoughty.github.
 
 # BROWSER VERSION
 
-**[Run it in your browser](https://www.landondoughty.com/Circuit-Simulator/)**
+**[Run it in your browser](https://www.landondoughty.com/circuit-sim/)**
 
 The browser version is a JavaScript port of the program built on [p5.js](https://p5js.org/) (the JavaScript version of Processing), so no Java or Processing install is needed. To run it locally, download the repository and open `index.html` in a browser (an internet connection is needed the first time to load p5.js).
 
