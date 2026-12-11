@@ -5,6 +5,14 @@ All code is provided broken down into general categorized files, most of these f
 
 You can find more about the program on my [website](https://landodoughty.github.io/projects/circuitSim/index.html).
 
+# BROWSER VERSION
+
+**[Run it in your browser](https://www.landondoughty.com/Circuit-Simulator/)**
+
+The browser version is a JavaScript port of the program built on [p5.js](https://p5js.org/) (the JavaScript version of Processing), so no Java or Processing install is needed. To run it locally, download the repository and open `index.html` in a browser (an internet connection is needed the first time to load p5.js).
+
+Each `.js` file in [js/](js/) corresponds to the `.pde` file of the same name. Controls are the same as below; a short reminder of them is shown at the top of the page.
+
 # USING THE PROGRAM
 
 **Placing Components**
