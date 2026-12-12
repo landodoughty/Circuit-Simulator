@@ -104,16 +104,18 @@ function runSimulation(maxTime, dt) {
   const placed = circuit.components.filter((comp) => !comp.beingPlaced);
 
   if (sim.staticCircuit) {
-    // set voltage and current of each resistor
+    // set voltage and current of each resistor and source
+    const g = sim.g;
     for (const comp of placed) {
-      if (comp.type !== "Resistor") continue;
+      if (comp.type !== "Resistor" && comp.type !== "Source") continue;
       const node1 = comp.node1.labelIndex - 1;
       const node2 = comp.node2.labelIndex - 1;
       let voltage = 0;
       if (node1 >= 0) voltage += results[node1];
       if (node2 >= 0) voltage -= results[node2];
       comp.voltage = voltage;
-      comp.current = voltage / comp.value;
+      // source currents are unknowns in the simulation itself
+      comp.current = comp.type === "Source" ? results[g.size + comp.id - 1] : voltage / comp.value;
       comp.simulated = true;
     }
     setStatus("");
@@ -126,7 +128,7 @@ function runSimulation(maxTime, dt) {
   const N = sim.numPoints;
   const flat = sim.flat;
   for (const comp of placed) {
-    if (comp.type === "Battery") continue;
+    if (UNVALUED_TYPES.includes(comp.type)) continue;
     const node1 = comp.node1.labelIndex - 1;
     const node2 = comp.node2.labelIndex - 1;
     const voltages = new Float64Array(N);
@@ -150,7 +152,10 @@ function runSimulation(maxTime, dt) {
         currents[k] = voltage / comp.value;
       } else if (comp.type === "Inductor") {
         // inductor currents are unknowns in the simulation itself
-        currents[k] = flat[base + comp.id + g.size + g.numBatteries - 1];
+        currents[k] = flat[base + comp.id + g.size + g.numSources - 1];
+      } else if (comp.type === "Source") {
+        // source currents are unknowns too
+        currents[k] = flat[base + comp.id + g.size - 1];
       }
       times[k] = sim.timeList[k];
     }
@@ -174,7 +179,10 @@ function runSimulation(maxTime, dt) {
 }
 
 function mousePressed() {
-  if (activePopup) return;
+  if (activePopup) {
+    if (activePopup.handleClick && mouseButton === LEFT) activePopup.handleClick(mouseX, mouseY);
+    return;
+  }
   if (mouseButton === CENTER) {
     dragging = true;
     return false;

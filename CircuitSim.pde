@@ -113,8 +113,8 @@ void simulate() {
     if (sim.staticCircuit) {
       //loop through components
       for (Component comp : c.components) {
-        //if resistor(not battery)
-        if (comp.type=="Resistor") {
+        //if resistor or source
+        if (comp.type=="Resistor" || comp.type=="Source") {
           //set voltage and current of resistor
           comp.voltage = 0;
           int node1 = comp.node1.label - 'B';
@@ -125,7 +125,12 @@ void simulate() {
           if (node2>=0) {
             comp.voltage-=results[node2];
           }
-          comp.current = comp.voltage/comp.value;
+          if (comp.type=="Source") {
+            //source currents are already calculated in the simulation results
+            comp.current = (float) results[comp.id+sim.g.size-1];
+          } else {
+            comp.current = comp.voltage/comp.value;
+          }
           comp.simulated = true;
         }
       }
@@ -133,8 +138,8 @@ void simulate() {
       //if time based circuit
       for (Component comp : c.components) {
         //loop through components
-        if (comp.type!="Battery") {
-          
+        if (!comp.beingPlaced) {
+
           int node1 = comp.node1.label - 'B';
           int node2 = comp.node2.label - 'B';
           comp.voltages = new ArrayList<Float>();
@@ -170,7 +175,10 @@ void simulate() {
               
             } else if (comp.type == "Inductor") {
               //if inductor use the current of that source(already calculated in the simulation results)
-              comp.currents.add((float)result[comp.id+sim.g.size+sim.g.numBatteries-1]);
+              comp.currents.add((float)result[comp.id+sim.g.size+sim.g.numSources-1]);
+            } else if (comp.type == "Source") {
+              //source currents are also calculated in the simulation results
+              comp.currents.add((float)result[comp.id+sim.g.size-1]);
             }
             comp.times.add((float)sim.timeList.get(iter).doubleValue());
             iter++;
@@ -250,6 +258,7 @@ void keyPressed() {
 boolean anyPopupActive() {
   if (simulate || input.isActive || input2.isActive) return true;
   if (c.input.isActive || c.input2.isActive || c.editBox.isActive || c.editBox2.isActive) return true;
+  if (c.sourceDialogActive()) return true;
   for (Component comp : c.components) {
     if (comp.fvat.isActive || comp.ftav.isActive || comp.ftac.isActive) return true;
     if (comp.findValueAtTime || comp.findTimeAtVoltage || comp.findTimeAtCurrent) return true;

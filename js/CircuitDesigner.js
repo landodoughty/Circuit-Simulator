@@ -10,8 +10,8 @@ let showCrosshair = false;
 
 // components that can be drawn but not simulated (add them to COMPONENT_TYPES to get a button)
 const UNVALUED_TYPES = ["Diode", "Switch", "Voltmeter", "Ammeter"];
-const COMPONENT_TYPES = ["Battery", "Resistor", "Capacitor", "Inductor"];
-const UNITS = { Battery: "V", Resistor: "Ω", Capacitor: "F", Inductor: "H" };
+const COMPONENT_TYPES = ["Source", "Resistor", "Capacitor", "Inductor"];
+const UNITS = { Source: "V", Resistor: "Ω", Capacitor: "F", Inductor: "H" };
 const START_UNITS = { Capacitor: "V", Inductor: "A" };
 
 // snap a coordinate to the grid
@@ -21,6 +21,23 @@ function snap(v) {
 
 function nodeKey(x, y) {
   return x + "," + y;
+}
+
+// points of the small wave drawn inside a source's circle
+function waveGlyph(waveform) {
+  switch (waveform) {
+    case "Square":
+      return [[-14, 0], [-14, -8], [0, -8], [0, 8], [14, 8], [14, 0]];
+    case "Triangle":
+      return [[-14, 0], [-7, -8], [7, 8], [14, 0]];
+    case "Sawtooth":
+      return [[-14, 8], [0, -8], [0, 8], [14, -8]];
+    default: {
+      const pts = [];
+      for (let i = 0; i <= 20; i++) pts.push([-14 + (28 * i) / 20, -8 * Math.sin((2 * Math.PI * i) / 20)]);
+      return pts;
+    }
+  }
 }
 
 // color of a component or wire that the mouse would pick up
@@ -223,6 +240,13 @@ class Circuit {
     };
     if (UNVALUED_TYPES.includes(type)) {
       begin(0, 0);
+      return;
+    }
+    if (type === "Source") {
+      this.sourceDialog(null, (wave) => {
+        begin(wave.value, 0);
+        Object.assign(this.placing, wave);
+      });
       return;
     }
     askNumber(`Type ${type} Value`, UNITS[type] || "", (value) => {
@@ -446,11 +470,41 @@ class Circuit {
     return false;
   }
 
+  // ask for a source's waveform and its settings, then call done({ waveform, value, frequency, offset }).
+  // comp is the source being edited (its settings start in the boxes), or null for a new one.
+  sourceDialog(comp, done) {
+    const selected = comp ? WAVEFORMS.indexOf(comp.waveform) : 0;
+    chooseOption("Choose the source type (click, or press 1-5)", WAVEFORMS, selected, (i) => {
+      const waveform = WAVEFORMS[i];
+      const editingWave = comp && comp.waveform !== "DC";
+      if (waveform === "DC") {
+        askNumber("Type Source Voltage", "V", (value) => {
+          done({ waveform, value, frequency: 0, offset: 0 });
+        }, null, comp ? String(comp.value) : "");
+        return;
+      }
+      askNumber("Type Amplitude (peak voltage)", "V", (value) => {
+        askNumber("Type Frequency", "Hz", (frequency) => {
+          askNumber("Type DC Offset", "V", (offset) => {
+            done({ waveform, value, frequency, offset });
+          }, null, editingWave ? String(comp.offset) : "0");
+        }, null, editingWave ? String(comp.frequency) : "");
+      }, null, comp ? String(comp.value) : "");
+    });
+  }
+
   // change the value of the component under the mouse
   editHovered() {
     if (!this.isIdle()) return false;
     const comp = this.componentAtMouse();
     if (!comp || UNVALUED_TYPES.includes(comp.type)) return false;
+    if (comp.type === "Source") {
+      this.sourceDialog(comp, (wave) => {
+        Object.assign(comp, wave);
+        this.invalidateResults();
+      });
+      return true;
+    }
     askNumber(`Type New ${comp.type} Value`, UNITS[comp.type] || "", (value) => {
       comp.value = value;
       this.invalidateResults();
@@ -729,6 +783,10 @@ class Component {
     this.type = type;
     this.value = value;
     this.startingValue = startingValue;
+    // source settings: waveform is one of WAVEFORMS, value is the DC or peak voltage
+    this.waveform = "DC";
+    this.frequency = 0;
+    this.offset = 0;
     this.x = -10000;
     this.y = -10000;
     this.rotation = 0;
@@ -838,18 +896,34 @@ class Component {
   drawValue() {
     const unit = UNITS[this.type];
     if (unit === undefined) return;
-    const display = formatValue(this.value, 1) + unit;
+    let display = formatValue(this.value, 1) + unit;
+    if (this.type === "Source" && this.waveform !== "DC") {
+      // peak voltage and frequency, plus the offset if there is one
+      display = formatValue(this.value, 1) + "Vpk " + formatValue(this.frequency, 1) + "Hz";
+      if (this.offset !== 0) display += "\n" + (this.offset > 0 ? "+" : "") + formatValue(this.offset, 1) + "V offset";
+    }
 
     push();
     translate(this.x + accumX, this.y + accumY);
-    rotate(radians(this.rotation));
-    translate(30, 30);
-    rotate(radians(-this.rotation));
     noStroke();
     fill(0);
     textSize(16);
-    textAlign(CENTER, CENTER);
-    text(display, 0, 0);
+    if (this.type === "Source" && this.waveform !== "DC") {
+      // longer label: under the source, or beside it when it is vertical
+      if (this.rotation % 180 === 0) {
+        textAlign(CENTER, TOP);
+        text(display, 0, 30);
+      } else {
+        textAlign(LEFT, CENTER);
+        text(display, 32, 0);
+      }
+    } else {
+      rotate(radians(this.rotation));
+      translate(30, 30);
+      rotate(radians(-this.rotation));
+      textAlign(CENTER, CENTER);
+      text(display, 0, 0);
+    }
     pop();
   }
 
@@ -863,12 +937,26 @@ class Component {
     noFill();
 
     switch (this.type) {
-      case "Battery":
-        line(-50, 0, -5, 0);
-        line(50, 0, 5, 0);
-        line(-5, -30, -5, 30);
-        line(5, -20, 5, 20);
-        // plus sign
+      case "Source":
+        if (this.waveform === "DC") {
+          // battery symbol
+          line(-50, 0, -5, 0);
+          line(50, 0, 5, 0);
+          line(-5, -30, -5, 30);
+          line(5, -20, 5, 20);
+        } else {
+          // circle with the shape of the wave inside (kept upright)
+          line(-50, 0, -25, 0);
+          line(50, 0, 25, 0);
+          circle(0, 0, 50);
+          push();
+          rotate(radians(-this.rotation));
+          beginShape();
+          for (const [px, py] of waveGlyph(this.waveform)) vertex(px, py);
+          endShape();
+          pop();
+        }
+        // plus sign on the node2 side
         line(-20, -25, -10, -25);
         line(-15, -20, -15, -30);
         break;

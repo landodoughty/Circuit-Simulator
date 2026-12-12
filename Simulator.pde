@@ -20,14 +20,14 @@ class Simulator {
     staticCircuit = true;
     for (Vertex v : g.vertices) {
       for (Edge e : v.connections) {
-        if (e.type == "Capacitor" || e.type == "Inductor") {
+        if (e.type == "Capacitor" || e.type == "Inductor" || (e.type == "Source" && !e.waveform.equals("DC"))) {
           staticCircuit = false;
         }
       }
     }
   }
   double[] solve (double maxTime, double dtSet) {
-    //check if circuit is only resistors and batteries
+    //check if circuit is only resistors and DC sources
 
     if (staticCircuit) {
       return staticSolve();
@@ -55,7 +55,7 @@ class Simulator {
       //while less then max time and not using millions of data points
       while (currentTime<maxTime&&iterations<1500000) {
         //main updates
-        result = transientSolve(iterations==0, result);
+        result = transientSolve(iterations==0, result, currentTime);
         iterations++;
         resultList.add(result);
         timeList.add(currentTime);
@@ -126,8 +126,8 @@ class Simulator {
 
   //solver used for all components - setup is the same for resistors/batteries
   //capacitors add a conductivity equal to
-  double[] transientSolve(boolean start, double[] prev) {
-    int n = g.size+g.numBatteries+g.numInductors-1;
+  double[] transientSolve(boolean start, double[] prev, double time) {
+    int n = g.size+g.numSources+g.numInductors-1;
 
     //creates arrays which are then solved to find answers (linear system of equations)LSOE
     double [][] arr = new double[n][n];
@@ -180,7 +180,7 @@ class Simulator {
           }
 
           //if not a resistor but a battery
-        } else if (e.type == "Battery") {
+        } else if (e.type == "Source") {
           int battRow = g.size+e.ID-1;
           //makes sure not to add the same one twice
           if (!batVisited.contains(e.ID)) {
@@ -194,7 +194,7 @@ class Simulator {
             //battRow = g.size+e.ID-1;
 
             //add to neccesary parts of LSOE
-            ans[battRow] = e.value;
+            ans[battRow] = e.valueAt(time);//source voltage at this time
             if (col>=0) {
               arr[battRow][col]+=1;
             }
@@ -265,7 +265,7 @@ class Simulator {
           if (!indVisited.contains(e.ID)) {//this makes sure the inductor is only handled once
             indVisited.add(e.ID);
 
-            int indRow = g.size + g.numBatteries + e.ID-1;
+            int indRow = g.size + g.numSources + e.ID-1;
             double val = -e.value/dt;
             if (start) {
               println("I");
@@ -349,12 +349,12 @@ class Simulator {
 
   //first type of solve only used for resistors and batteries
   double[] staticSolve() {
-    int n = g.size+g.numBatteries-1;
+    int n = g.size+g.numSources-1;
 
     //creates arrays which are then solved to find answers (linear system of equations)LSOE
     double [][] arr = new double[n][n];
     double [] ans = new double[n];
-    int batteryIterator = -1;
+    ArrayList<Integer> batVisited = new ArrayList<Integer>();
 
     //loop through all vertices in the graph
     for (int i = 1; i<g.size; i++) {
@@ -382,17 +382,15 @@ class Simulator {
             arr[row][col2] += 1 / e.value;
           }
           //if not a resistor but a battery
-        } else if (e.type == "Battery") {
-          int battRow = g.size+batteryIterator-1;
-          //makes sure not to add the same one twice
-          if (!e.visited) {
-            e.visited = true;
+        } else if (e.type == "Source") {
+          //each source has its own row, numbered by its ID (same as transientSolve)
+          int battRow = g.size+e.ID-1;
+          //makes sure not to add the same one twice (each source has an edge at both of its vertices)
+          if (!batVisited.contains(e.ID)) {
+            batVisited.add(e.ID);
             //gets neccesary indices
             int col = e.connectionPoint2.name - 'B';
             int col2 = e.connectionPoint1.name - 'B';
-
-            batteryIterator++;
-            battRow = g.size+batteryIterator-1;
 
             //add to neccesary parts of LSOE
             ans[battRow] = e.value;

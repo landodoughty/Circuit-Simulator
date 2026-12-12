@@ -8,11 +8,11 @@ class Simulator {
     this.maxIterations = 1500000; // limit on the number of data points kept
     this.dt = 0;
 
-    // circuit is static if it only has resistors and batteries
+    // circuit is static if it only has resistors and DC sources
     this.staticCircuit = true;
     for (const v of this.g.vertices) {
       for (const e of v.connections) {
-        if (e.type === "Capacitor" || e.type === "Inductor") {
+        if (e.type === "Capacitor" || e.type === "Inductor" || (e.type === "Source" && e.waveform !== "DC")) {
           this.staticCircuit = false;
         }
       }
@@ -35,7 +35,7 @@ class Simulator {
     const g = this.g;
     const dt = dtSet;
     this.dt = dt;
-    const n = g.size + g.numBatteries + g.numInductors - 1;
+    const n = g.size + g.numSources + g.numInductors - 1;
     this.stride = n;
     this.flat = [];
     this.timeList = [];
@@ -52,7 +52,7 @@ class Simulator {
     // while less than max time and not using millions of data points
     while (currentTime < maxTime && iterations < this.maxIterations) {
       // main updates
-      result = this.transientSolve(iterations === 0, result);
+      result = this.transientSolve(iterations === 0, result, currentTime);
       if (result === null) {
         return null;
       }
@@ -99,12 +99,12 @@ class Simulator {
     return result;
   }
 
-  // solver used for all components - setup is the same for resistors/batteries.
+  // solver used for all components - setup is the same for resistors/sources.
   // capacitors and inductors use backward Euler companion models.
-  transientSolve(start, prev) {
+  transientSolve(start, prev, time) {
     const g = this.g;
     const dt = this.dt;
-    const n = g.size + g.numBatteries + g.numInductors - 1;
+    const n = g.size + g.numSources + g.numInductors - 1;
 
     // arrays which are then solved to find answers (linear system of equations)
     const arr = [];
@@ -138,14 +138,14 @@ class Simulator {
           // node A is ground so it has no part in the system
           if (col >= 0) arr[row][col] -= 1 / e.value;
           if (col2 >= 0) arr[row][col2] += 1 / e.value;
-        } else if (e.type === "Battery") {
+        } else if (e.type === "Source") {
           const battRow = g.size + e.ID - 1;
           // makes sure not to add the same one twice
           if (!batVisited.has(e.ID)) {
             batVisited.add(e.ID);
             const col = e.connectionPoint2.row;
             const col2 = e.connectionPoint1.row;
-            ans[battRow] = e.value;
+            ans[battRow] = e.valueAt(time);
             if (col >= 0) arr[battRow][col] += 1;
             if (col2 >= 0) arr[battRow][col2] -= 1;
           }
@@ -186,7 +186,7 @@ class Simulator {
           if (!indVisited.has(e.ID)) {
             // this makes sure the inductor is only handled once
             indVisited.add(e.ID);
-            const indRow = g.size + g.numBatteries + e.ID - 1;
+            const indRow = g.size + g.numSources + e.ID - 1;
             const val = -e.value / dt;
             if (n1 >= 0) arr[indRow][n1] = 1;
             if (n2 >= 0) arr[indRow][n2] = -1;
@@ -207,10 +207,10 @@ class Simulator {
     return result;
   }
 
-  // first type of solve, only used for resistors and batteries
+  // first type of solve, only used for resistors and DC sources
   staticSolve() {
     const g = this.g;
-    const n = g.size + g.numBatteries - 1;
+    const n = g.size + g.numSources - 1;
 
     const arr = [];
     for (let i = 0; i < n; i++) arr.push(new Float64Array(n));
@@ -233,7 +233,7 @@ class Simulator {
           }
           if (col >= 0) arr[row][col] -= 1 / e.value;
           if (col2 >= 0) arr[row][col2] += 1 / e.value;
-        } else if (e.type === "Battery") {
+        } else if (e.type === "Source") {
           const battRow = g.size + e.ID - 1;
           if (!batVisited.has(e.ID)) {
             batVisited.add(e.ID);

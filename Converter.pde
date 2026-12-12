@@ -13,7 +13,7 @@ class Converter {
     for (int j = 0; j<connections.size(); j++) {
 
       for (int i =0; i<c.components.size(); i++) {
-        if (c.components.get(i).type == "Battery") {
+        if (c.components.get(i).type == "Source") {
           if (connections.get(j).contains(c.components.get(i).node1)) {
             ArrayList<CircuitNode> temp = connections.get(j);
             connections.set(j, connections.get(0));
@@ -60,10 +60,12 @@ class Converter {
       if (node1!=' '&&node2!=' ') {
 
         comp.id = g.addEdge(node1, node2, comp.value, comp.type, comp.startingValue);
-         
+        if (comp.type=="Source") {
+          g.setSourceWave(comp.id, comp.waveform, comp.frequency, comp.offset);
+        }
       }
-      if (comp.type=="Battery") {
-        g.numBatteries++;
+      if (comp.type=="Source") {
+        g.numSources++;
       }
 
       if (comp.type=="Capacitor") {

@@ -11,7 +11,7 @@ class Converter {
   fix() {
     for (let j = 0; j < this.connections.length; j++) {
       for (const comp of this.circ.components) {
-        if (comp.type === "Battery" && this.connections[j].includes(comp.node1)) {
+        if (comp.type === "Source" && this.connections[j].includes(comp.node1)) {
           const temp = this.connections[j];
           this.connections[j] = this.connections[0];
           this.connections[0] = temp;
@@ -48,9 +48,11 @@ class Converter {
       if (node2 !== undefined) comp.node2.label(node2);
 
       if (node1 !== undefined && node2 !== undefined) {
-        comp.id = g.addEdge(node1, node2, comp.value, comp.type, comp.startingValue);
+        comp.id = g.addEdge(node1, node2, comp.value, comp.type, comp.startingValue, {
+          waveform: comp.waveform, frequency: comp.frequency, offset: comp.offset,
+        });
       }
-      if (comp.type === "Battery") g.numBatteries++;
+      if (comp.type === "Source") g.numSources++;
       if (comp.type === "Capacitor") g.numCapacitors++;
       if (comp.type === "Inductor") g.numInductors++;
     }

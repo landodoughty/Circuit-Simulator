@@ -63,7 +63,7 @@ class Circuit {
 
 
     //setup of all the buttons for the circuit
-    buttons.add(new Button(55, 35, 100, 60, color(150, 150, 150), "Battery"));
+    buttons.add(new Button(55, 35, 100, 60, color(150, 150, 150), "Source"));
     buttons.add(new Button(55, 105, 100, 60, color(150, 150, 150), "Resistor"));
     buttons.add(new Button(55, 175, 100, 60, color(150, 150, 150), "Capacitor"));
     buttons.add(new Button(55, 245, 100, 60, color(150, 150, 150), "Inductor"));
@@ -80,6 +80,110 @@ class Circuit {
   PopupInputBox input2 = new PopupInputBox(width/2, 35, 200, 60, "Type Starting Voltage/Current", "");
   PopupInputBox editBox = new PopupInputBox(width/2, 35, 300, 60, "Type New Component Value", "");
   PopupInputBox editBox2 = new PopupInputBox(width/2, 35, 300, 60, "Type New Starting Voltage/Current", "");
+
+  //popups for a source's type and settings (used for new sources and for editing one)
+  ChoicePopup sourceChoice = new ChoicePopup("Choose the source type (click, or press 1-5)", WAVEFORMS);
+  PopupInputBox sourceValueBox = new PopupInputBox(width/2, 35, 300, 60, "Type Source Voltage", "V");
+  PopupInputBox freqBox = new PopupInputBox(width/2, 35, 300, 60, "Type Frequency", "Hz");
+  PopupInputBox offsetBox = new PopupInputBox(width/2, 35, 300, 60, "Type DC Offset", "V");
+  Component sourceTarget;//source the popups are for
+  boolean sourceIsNew;//new sources are removed if escape is pressed
+  String origWaveform;//an edited source's settings, put back if escape is pressed
+  float origValue, origFrequency, origOffset;
+
+  boolean sourceDialogActive() {
+    return sourceChoice.isActive || sourceValueBox.isActive || freqBox.isActive || offsetBox.isActive;
+  }
+
+  //ask for a source's type and settings, new sources are placed afterwards
+  void startSourceDialog(Component source, boolean isNew) {
+    sourceTarget = source;
+    sourceIsNew = isNew;
+    origWaveform = source.waveform;
+    origValue = source.value;
+    origFrequency = source.frequency;
+    origOffset = source.offset;
+    int current = 0;
+    for (int i = 0; i < WAVEFORMS.length; i++) {
+      if (WAVEFORMS[i].equals(source.waveform)) current = i;
+    }
+    sourceChoice.popUp(current);
+  }
+
+  void updateSourceDialog() {
+    if (escapePressed) {
+      escapePressed = false;
+      sourceChoice.isActive = false;
+      sourceValueBox.isActive = false;
+      freqBox.isActive = false;
+      offsetBox.isActive = false;
+      if (sourceIsNew) {
+        components.remove(sourceTarget);
+      } else {
+        sourceTarget.waveform = origWaveform;
+        sourceTarget.value = origValue;
+        sourceTarget.frequency = origFrequency;
+        sourceTarget.offset = origOffset;
+      }
+      sourceTarget = null;
+      return;
+    }
+    //editing keeps the current settings in the boxes, but a newly picked wave type starts fresh
+    boolean wasWave = !sourceIsNew && !sourceTarget.waveform.equals("DC");
+
+    if (sourceChoice.isActive) {
+      sourceChoice.update();
+      if (!sourceChoice.isActive) {
+        boolean keepWave = wasWave;
+        sourceTarget.waveform = WAVEFORMS[sourceChoice.chosen];
+        if (sourceTarget.waveform.equals("DC")) {
+          sourceValueBox.prompt = "Type Source Voltage";
+        } else {
+          sourceValueBox.prompt = "Type Amplitude (peak voltage)";
+          if (!keepWave) {
+            sourceTarget.frequency = 0;
+            sourceTarget.offset = 0;
+          }
+        }
+        sourceValueBox.popUp(sourceIsNew ? "" : str(sourceTarget.value));
+      }
+      return;
+    }
+    if (sourceValueBox.isActive) {
+      sourceValueBox.update();
+      if (!sourceValueBox.isActive) {
+        sourceTarget.value = sourceValueBox.getValue();
+        if (sourceTarget.waveform.equals("DC")) {
+          sourceTarget.frequency = 0;
+          sourceTarget.offset = 0;
+          finishSourceDialog();
+        } else {
+          freqBox.popUp(sourceTarget.frequency > 0 ? str(sourceTarget.frequency) : "");
+        }
+      }
+      return;
+    }
+    if (freqBox.isActive) {
+      freqBox.update();
+      if (!freqBox.isActive) {
+        sourceTarget.frequency = freqBox.getValue();
+        offsetBox.popUp(str(sourceTarget.offset));
+      }
+      return;
+    }
+    if (offsetBox.isActive) {
+      offsetBox.update();
+      if (!offsetBox.isActive) {
+        sourceTarget.offset = offsetBox.getValue();
+        finishSourceDialog();
+      }
+    }
+  }
+
+  void finishSourceDialog() {
+    if (!sourceIsNew) invalidateResults();
+    sourceTarget = null;
+  }
   void update() {
 
     //if input box is active then only update that
@@ -104,6 +208,12 @@ class Circuit {
         return;
       }
       input2.update();
+      return;
+    }
+
+    //popups asking for a source's type and settings
+    if (sourceDialogActive()) {
+      updateSourceDialog();
       return;
     }
 
@@ -197,7 +307,8 @@ class Circuit {
           return;
         }
         //update value from input box
-        if (c.type != "Switch" && c.type != "Voltmeter" && c.type != "Ammeter"&& c.type != "Diode") {
+        //(sources get their values from the source dialog instead)
+        if (c.type != "Switch" && c.type != "Voltmeter" && c.type != "Ammeter"&& c.type != "Diode" && c.type != "Source") {
           c.value = input.getValue();
           c.startingValue = input2.getValue();
         }
@@ -212,6 +323,14 @@ class Circuit {
         currentComponent = b.label;
         if (millis()>100+lastCircuitFinishedTime) {
           lastCircuitFinishedTime = millis();
+
+          //sources ask for their type (DC, AC, ...) and settings first
+          if (b.label == "Source") {
+            Component source = new Component(0, b.label);
+            components.add(source);
+            startSourceDialog(source, true);
+            return;
+          }
 
           //open input box
           if (b.label != "Switch" && b.label != "Voltmeter" && b.label != "Ammeter"&& b.label != "Diode") {
@@ -432,6 +551,10 @@ class Circuit {
     if (editBox2.isActive) {
       editBox2.show();
     }
+    sourceChoice.show();
+    sourceValueBox.show();
+    freqBox.show();
+    offsetBox.show();
   }
 
   //----- moving, editing and deleting existing components and wires -----
@@ -683,6 +806,10 @@ class Circuit {
     if (!isIdle()) return;
     Component comp = componentAtMouse();
     if (comp == null || comp.type == "Switch" || comp.type == "Voltmeter" || comp.type == "Ammeter" || comp.type == "Diode") return;
+    if (comp.type == "Source") {
+      startSourceDialog(comp, false);
+      return;
+    }
     editingComp = comp;
     editBox.popUp(str(comp.value));
   }
@@ -999,6 +1126,10 @@ class Component {
   float voltage = 0;
   float current = 0;
   float startingValue = 0;
+  //source settings: waveform is one of WAVEFORMS, value is the DC or peak voltage
+  String waveform = "DC";
+  float frequency = 0;
+  float offset = 0;
   String type;
   int rotation = 0;
   boolean simulated = false;
@@ -1205,14 +1336,40 @@ class Component {
     }
   }
 
+  //small picture of the source's wave, drawn inside its circle
+  void drawWaveGlyph() {
+    pushMatrix();
+    translate(x+accumX, y+accumY);
+    noFill();
+    beginShape();
+    if (waveform.equals("Square")) {
+      vertex(-14, 0); vertex(-14, -8); vertex(0, -8); vertex(0, 8); vertex(14, 8); vertex(14, 0);
+    } else if (waveform.equals("Triangle")) {
+      vertex(-14, 0); vertex(-7, -8); vertex(7, 8); vertex(14, 0);
+    } else if (waveform.equals("Sawtooth")) {
+      vertex(-14, 8); vertex(0, -8); vertex(0, 8); vertex(14, -8);
+    } else {
+      for (int i = 0; i <= 20; i++) {
+        vertex(-14 + 28 * i / 20.0, -8 * sin(TWO_PI * i / 20.0));
+      }
+    }
+    endShape();
+    popMatrix();
+  }
+
   // Draw rotated scientific notation at (x, y)
   void drawValue() {
     
     //format value add add unit
     String display = formatValue(value, 1);
     switch (type) {
-    case "Battery":
+    case "Source":
       display+="V";
+      if (!waveform.equals("DC")) {
+        //peak voltage and frequency, plus the offset if there is one
+        display += "pk " + formatValue(frequency, 1) + "Hz";
+        if (offset != 0) display += "\n" + (offset > 0 ? "+" : "") + formatValue(offset, 1) + "V offset";
+      }
       break;
     case "Resistor":
       display+="Ω";
@@ -1230,13 +1387,24 @@ class Component {
     //display formatted value
     pushMatrix();
     translate(x+accumX, y+accumY);
-    rotate(radians(rotation));
-    translate(30, 30); // Move to the position after rotating
-    rotate(radians(-rotation));
     fill(0);
     textSize(16);
-    textAlign(CENTER, CENTER);
-    text(display, 0, 0);
+    if (type == "Source" && !waveform.equals("DC")) {
+      //longer label: under the source, or beside it when it is vertical
+      if (rotation % 180 == 0) {
+        textAlign(CENTER, TOP);
+        text(display, 0, 30);
+      } else {
+        textAlign(LEFT, CENTER);
+        text(display, 32, 0);
+      }
+    } else {
+      rotate(radians(rotation));
+      translate(30, 30); // Move to the position after rotating
+      rotate(radians(-rotation));
+      textAlign(CENTER, CENTER);
+      text(display, 0, 0);
+    }
 
     noFill();
     popMatrix();
@@ -1249,14 +1417,25 @@ class Component {
   //draw the component
   void drawComponent() {
 
-    //battery draw
-    if (type=="Battery") {
+    //source draw
+    if (type=="Source") {
 
-      drawRotatedLine(x-50, y, x-5, y, rotation, x, y);
-      drawRotatedLine(x+50, y, x+5, y, rotation, x, y);
-      drawRotatedLine(x-5, y-30, x-5, y+30, rotation, x, y);
-      drawRotatedLine(x+5, y-20, x+5, y+20, rotation, x, y);
+      if (waveform.equals("DC")) {
+        //battery symbol
+        drawRotatedLine(x-50, y, x-5, y, rotation, x, y);
+        drawRotatedLine(x+50, y, x+5, y, rotation, x, y);
+        drawRotatedLine(x-5, y-30, x-5, y+30, rotation, x, y);
+        drawRotatedLine(x+5, y-20, x+5, y+20, rotation, x, y);
+      } else {
+        //circle with the shape of the wave inside
+        drawRotatedLine(x-50, y, x-25, y, rotation, x, y);
+        drawRotatedLine(x+50, y, x+25, y, rotation, x, y);
+        noFill();
+        circle(x+accumX, y+accumY, 50);
+        drawWaveGlyph();
+      }
 
+      //plus sign on the node2 side
       drawRotatedLine(x-20, y-25, x-10, y-25, rotation, x, y);
       drawRotatedLine(x-15, y-20, x-15, y-30, rotation, x, y);
 

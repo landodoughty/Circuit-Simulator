@@ -87,3 +87,102 @@ class PopupInputBox {
     return inputSubmitted ? result : Float.NaN;
   }
 }
+
+//----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+//popup that asks the user to pick one of several options: click one or press its number (Enter keeps the highlighted one)
+class ChoicePopup {
+  String prompt;
+  String[] options;
+  boolean isActive = false;
+  int chosen = -1;//index picked, -1 until something is picked
+  int selected = 0;//highlighted option
+  int openedTime = 0;
+  float optW = 110;
+  float optH = 36;
+
+  ChoicePopup(String prompt, String[] options) {
+    this.prompt = prompt;
+    this.options = options;
+  }
+
+  void popUp(int selected) {
+    isActive = true;
+    chosen = -1;
+    this.selected = max(0, selected);
+    openedTime = millis();
+  }
+
+  float boxW() {
+    return options.length * (optW + 10) + 10;
+  }
+
+  float boxX() {
+    return width / 2 - boxW() / 2;
+  }
+
+  float optX(int i) {
+    return boxX() + 10 + i * (optW + 10);
+  }
+
+  float optY() {
+    return 49;
+  }
+
+  //index of the option under (mx, my), or -1
+  int optionAt(float mx, float my) {
+    for (int i = 0; i < options.length; i++) {
+      if (mx > optX(i) && mx < optX(i) + optW && my > optY() && my < optY() + optH) return i;
+    }
+    return -1;
+  }
+
+  void update() {
+    if (keyPressed) {
+      if (key >= '1' && key < '1' + options.length) {
+        choose(key - '1');
+        key = ' ';
+        return;
+      }
+      if (key == ENTER || key == RETURN) {
+        choose(selected);
+        key = ' ';
+        return;
+      }
+    }
+    //ignore the click that opened the popup
+    if (mousePressed && mouseButton == LEFT && millis() > openedTime + 150) {
+      int i = optionAt(mouseX, mouseY);
+      if (i >= 0) choose(i);
+    }
+  }
+
+  void choose(int i) {
+    chosen = i;
+    isActive = false;
+  }
+
+  void show() {
+    if (!isActive) return;
+    fill(200);
+    stroke(0);
+    strokeWeight(2);
+    rect(boxX(), 5, boxW(), 90, 10);
+    fill(0);
+    textSize(16);
+    textAlign(CENTER, CENTER);
+    text(prompt, boxX() + boxW() / 2, 27);
+    for (int i = 0; i < options.length; i++) {
+      boolean hover = optionAt(mouseX, mouseY) == i;
+      fill(i == selected ? 120 : (hover ? 165 : 150));
+      stroke(0);
+      strokeWeight(i == selected ? 3 : 1.5);
+      rect(optX(i), optY(), optW, optH, 8);
+      fill(0);
+      textSize(14);
+      text((i + 1) + ": " + options[i], optX(i) + optW / 2, optY() + optH / 2);
+    }
+    strokeWeight(2);
+    noFill();
+  }
+}
