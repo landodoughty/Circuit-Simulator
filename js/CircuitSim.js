@@ -4,6 +4,7 @@ let circuit;
 let sim = null;
 let dragging = false;
 let results; // results of the last simulation (Results.js)
+let sidebar; // left side column (Ui.js)
 let lastMaxTime = "";
 let lastDt = "";
 
@@ -32,15 +33,14 @@ function resetView() {
   accumX = accumY = offsetX = offsetY = 0;
 }
 
-// short message shown at the top of the screen
+// middle of the drawing area (right of the side column)
+function canvasMidX() {
+  return SIDEBAR_W + (width - SIDEBAR_W) / 2;
+}
+
+// short message shown at the top of the drawing area
 let statusMessage = "";
 let statusTime = 0;
-
-const HELP_TEXT = [
-  "S: simulate · R: rotate · Esc: cancel · Enter: end wire · Right-click: add node · Middle-drag: pan",
-  "Click/drag part or wire: move · Hover + E: edit · Hover + Delete: delete part/wire/node · Backspace while drawing: undo corner",
-  "Scroll or +/-: zoom · 0: reset zoom and pan",
-];
 
 function setStatus(msg) {
   statusMessage = msg;
@@ -56,11 +56,11 @@ function setup() {
   });
   results = new Results();
   circuit = new Circuit();
+  sidebar = new Sidebar();
 }
 
 function windowResized() {
   resizeCanvas(windowWidth, windowHeight);
-  circuit.layout();
 }
 
 function draw() {
@@ -71,28 +71,13 @@ function draw() {
   results.update();
   circuit.showCircuit();
   results.drawPanel();
+  sidebar.draw();
   results.drawCard();
+  drawStatus();
 
-  // input box goes on top of everything
-  if (activePopup) {
-    activePopup.show();
-  } else {
-    noStroke();
-    fill(120);
-    textSize(13);
-    textAlign(CENTER, CENTER);
-    text(HELP_TEXT[0], width / 2, 12);
-    text(HELP_TEXT[1], width / 2, 28);
-    text(`Zoom ${Math.round(zoom * 100)}% · ` + HELP_TEXT[2], width / 2, 44);
-  }
-
-  if (statusMessage && millis() - statusTime < 4000) {
-    noStroke();
-    fill(180, 0, 0);
-    textSize(16);
-    textAlign(CENTER, CENTER);
-    text(statusMessage, width / 2, 85);
-  }
+  // dialogs go on top of everything
+  if (activePopup) activePopup.show();
+  updateCursor();
 
   // drag screen around
   if (dragging) {
@@ -103,6 +88,39 @@ function draw() {
   }
 }
 
+// message in a small red box at the top of the drawing area, gone after 4 seconds
+function drawStatus() {
+  if (!statusMessage || millis() - statusTime > 4000) return;
+  push();
+  textSize(13);
+  const w = textWidth(statusMessage) + 28;
+  const x = canvasMidX() - w / 2;
+  stroke(230, 160, 160);
+  strokeWeight(1);
+  fill(255, 240, 240);
+  rect(x, 12, w, 28, 6);
+  noStroke();
+  fill(170, 20, 20);
+  textAlign(CENTER, CENTER);
+  text(statusMessage, canvasMidX(), 26);
+  pop();
+}
+
+// hand over things that can be clicked
+function updateCursor() {
+  let hand;
+  if (activePopup) hand = activePopup.overClickable && activePopup.overClickable(mouseX, mouseY);
+  else hand = sidebar.overClickable(mouseX, mouseY) || results.overClickable(mouseX, mouseY);
+  cursor(hand ? HAND : ARROW);
+}
+
+// simulate button or S: anything half done (a wire being drawn, a part being placed) is finished first
+function requestSimulation() {
+  if (activePopup) return;
+  circuit.finishEditing();
+  startSimulation();
+}
+
 // convert the drawn circuit and simulate it, asking for the length and time step if it is time based
 function startSimulation() {
   const conv = new Converter(circuit);
@@ -110,16 +128,42 @@ function startSimulation() {
   sim.nets = conv.connections;
   if (sim.staticCircuit) {
     runSimulation(NaN, NaN);
-  } else {
-    // the boxes start with the last values used, so re-simulating is just Enter, Enter
-    askNumber("How long should the simulation run", "s", (maxTime) => {
-      lastMaxTime = String(maxTime);
-      askNumber("How long should the time increment be", "s", (dt) => {
-        lastDt = String(dt);
-        runSimulation(maxTime, dt);
-      }, undefined, lastDt);
-    }, undefined, lastMaxTime);
+    return;
   }
+  // the boxes start with the last values used, so re-simulating is just S, Enter
+  const placed = circuit.components.filter((c) => !c.beingPlaced);
+  const freqs = placed.filter((c) => c.type === "Source" && c.waveform !== "DC" && c.frequency > 0).map((c) => c.frequency);
+  const fastest = freqs.length ? Math.max(...freqs) : 0;
+  const limit = sim.maxIterations;
+  openDialog({
+    title: "Time-based simulation",
+    submitLabel: "Run",
+    hint: "Enter: run · Esc: cancel",
+    fields: [
+      { key: "len", label: "How long to simulate", unit: "s", value: lastMaxTime, example: "Examples: 5m, 0.02, 1",
+        check: (v) => (v > 0 ? null : "Must be more than 0") },
+      { key: "dt", label: "Time step", unit: "s", value: lastDt, example: "Smaller steps are more accurate but slower",
+        check: (v, vals) => (!(v > 0) ? "Must be more than 0" : vals.len > 0 && v >= vals.len ? "Must be shorter than the whole run" : null) },
+    ],
+    summary: (v) => {
+      const lines = [];
+      if (v.len > 0 && v.dt > 0 && v.dt < v.len) {
+        const steps = Math.ceil((v.len / v.dt) * (1 - 1e-9)); // (shrinking it a tiny bit stops rounding adding a step)
+        lines.push(steps > limit
+          ? `${steps.toLocaleString("en-US")} steps: more than the ${limit.toLocaleString("en-US")} limit, so it stops early`
+          : `${steps.toLocaleString("en-US")} steps`);
+      }
+      if (fastest > 0) {
+        lines.push(`Fastest source: ${engTrim(fastest, "Hz")}. A step of ${engShort(1 / (fastest * 100), "s")} or less follows it well`);
+      }
+      return lines.length ? lines.join("\n") : null;
+    },
+    onSubmit: (vals, dialog) => {
+      lastMaxTime = dialog.text("len").trim();
+      lastDt = dialog.text("dt").trim();
+      runSimulation(vals.len, vals.dt);
+    },
+  });
 }
 
 function runSimulation(maxTime, dt) {
@@ -213,10 +257,11 @@ function runSimulation(maxTime, dt) {
 
 function mousePressed() {
   if (activePopup) {
-    if (activePopup.handleClick && mouseButton === LEFT) activePopup.handleClick(mouseX, mouseY);
-    return;
+    if (mouseButton === LEFT) activePopup.handleClick(mouseX, mouseY);
+    return false;
   }
-  // clicks on the results panel stay there
+  // clicks on the side column or the results panel stay there
+  if (sidebar.handleMousePressed(mouseX, mouseY)) return false;
   if (results.handleMousePressed(mouseX, mouseY)) return false;
   if (mouseButton === CENTER) {
     dragging = true;
@@ -246,6 +291,7 @@ function mouseReleased() {
 function mouseWheel(event) {
   if (activePopup) return;
   if (results.handleWheel(mouseX, mouseY, event.delta)) return false;
+  if (sidebar.contains(mouseX, mouseY)) return false;
   zoomAt(mouseX, mouseY, event.delta > 0 ? 1 / 1.1 : 1.1);
   return false;
 }
@@ -272,17 +318,24 @@ function keyPressed() {
     return circuit.deleteHovered() ? false : undefined;
   }
 
-  // zoom around the middle of the screen, 0 resets the view
+  // zoom around the middle of the drawing area, 0 resets the view
   if (key === "+" || key === "=") {
-    zoomAt(width / 2, height / 2, 1.25);
+    zoomAt(canvasMidX(), height / 2, 1.25);
     return false;
   }
   if (key === "-" || key === "_") {
-    zoomAt(width / 2, height / 2, 1 / 1.25);
+    zoomAt(canvasMidX(), height / 2, 1 / 1.25);
     return false;
   }
   if (key === "0") {
     resetView();
+    return false;
+  }
+
+  // 1-4 add a part, like the buttons in the side column
+  const part = "1234".indexOf(key);
+  if (key.length === 1 && part >= 0 && part < COMPONENT_TYPES.length) {
+    circuit.requestAdd(COMPONENT_TYPES[part]);
     return false;
   }
 
@@ -291,7 +344,7 @@ function keyPressed() {
     return circuit.editHovered() ? false : undefined;
   }
   if (k === "s") {
-    startSimulation();
+    requestSimulation();
     return false;
   }
   if (k === "r") {

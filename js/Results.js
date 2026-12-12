@@ -93,7 +93,8 @@ function niceTicks(lo, hi, count) {
 
 class Results {
   constructor() {
-    this.hidden = false; // Show/Hide Results button
+    this.lastFind = {}; // last value searched for with V and C
+    this.hidden = false; // "Results panel" toggle in the side column
     this.collapsed = false; // panel folded down to its header
     this.clear();
   }
@@ -237,7 +238,7 @@ class Results {
   // part under the mouse, on the circuit or in the list
   itemUnderMouse() {
     if (this.hoverItem) return this.hoverItem;
-    if (this.contains(mouseX, mouseY) || activePopup) return null;
+    if (this.contains(mouseX, mouseY) || activePopup || mouseX < this.left()) return null;
     for (const it of this.items) if (it.comp.isHovered()) return it;
     return null;
   }
@@ -457,19 +458,40 @@ class Results {
     return height - this.panelHeight();
   }
 
+  // the panel sits right of the side column; it is drawn shifted by left(),
+  // so everything inside uses panel coordinates: 0 to pw() across, and lmx() for the mouse
+  left() {
+    return typeof SIDEBAR_W === "number" ? SIDEBAR_W : 0;
+  }
+
+  pw() {
+    return width - this.left();
+  }
+
+  lmx() {
+    return mouseX - this.left();
+  }
+
   contains(mx, my) {
-    return this.showing && my >= this.panelTop() && my <= height && mx >= 0 && mx <= width;
+    return this.showing && my >= this.panelTop() && my <= height && mx >= this.left() && mx <= width;
+  }
+
+  // something under the mouse (in screen coordinates) that can be clicked
+  overClickable(mx, my) {
+    if (!this.contains(mx, my)) return false;
+    const x = mx - this.left();
+    return this.hits.some((h) => !h.scope && x >= h.x && x <= h.x + h.w && my >= h.y && my <= h.y + h.h);
   }
 
   listWidth() {
-    return Math.round(Math.min(380, Math.max(300, width * 0.32)));
+    return Math.round(Math.min(380, Math.max(300, this.pw() * 0.32)));
   }
 
   // scope area in screen coordinates: { x, w, vTop, iTop, h } (each plot is h tall)
   scopeRect() {
     const top = this.panelTop() + RESULTS_HEADER_H;
     const x = this.listWidth() + 70;
-    const w = width - x - 18;
+    const w = this.pw() - x - 18;
     const bodyH = height - top;
     const h = (bodyH - 10 - 26 - 12) / 2;
     return { x, w, vTop: top + 10, iTop: top + 10 + h + 12, h };
@@ -489,13 +511,14 @@ class Results {
     if (!this.showing) return;
     const top = this.panelTop();
     push();
+    translate(this.left(), 0);
     // panel background
     noStroke();
     fill(250);
-    rect(0, top, width, height - top);
+    rect(0, top, this.pw(), height - top);
     stroke(180);
     strokeWeight(1);
-    line(0, top, width, top);
+    line(0, top, this.pw(), top);
     this.drawHeader(top);
     if (!this.collapsed) {
       if (this.transient) this.drawTransientBody(top + RESULTS_HEADER_H);
@@ -509,7 +532,7 @@ class Results {
     textSize(13);
     const w = textWidth(label) + 18;
     const x = xRight - w;
-    const over = mouseX > x && mouseX < x + w && mouseY > y && mouseY < y + 22;
+    const over = this.lmx() > x && this.lmx() < x + w && mouseY > y && mouseY < y + 22;
     stroke(160);
     strokeWeight(1);
     fill(over ? 225 : 240);
@@ -525,7 +548,7 @@ class Results {
   drawHeader(top) {
     noStroke();
     fill(238);
-    rect(0, top + 1, width, RESULTS_HEADER_H - 1);
+    rect(0, top + 1, this.pw(), RESULTS_HEADER_H - 1);
     fill(20);
     textSize(14);
     textAlign(LEFT, CENTER);
@@ -538,15 +561,15 @@ class Results {
     fill(90);
     let info;
     if (this.transient) {
-      info = `t = ${eng(this.t, "s", 4)}   ·   0 to ${eng(this.endT, "s")}, ${this.times.length} points   ·   ` +
-        "Space play · arrows step · T go to time · V/C find a value · scroll the plot to zoom";
+      info = `t = ${eng(this.t, "s", 4)}   ·   0 to ${eng(this.endT, "s")}, ${this.times.length.toLocaleString("en-US")} points   ·   ` +
+        "click the plot to move the time, scroll it to zoom";
     } else {
       info = "Hover a part for its values · node voltages are relative to ground (A)";
     }
     text(info, 24 + titleW, top + RESULTS_HEADER_H / 2);
 
     // buttons on the right
-    let xr = width - 8;
+    let xr = this.pw() - 8;
     const by = top + 4;
     xr -= this.headerButton("✕", xr, by, () => { this.hidden = true; }) + 6;
     xr -= this.headerButton(this.collapsed ? "▴ Show" : "▾ Hide", xr, by, () => { this.collapsed = !this.collapsed; }) + 6;
@@ -588,7 +611,7 @@ class Results {
     const hoverComp = this.itemUnderMouse();
     for (const it of shown) {
       const rowTop = y - 11;
-      const over = mouseY > rowTop && mouseY < rowTop + 22 && mouseX < cols.p + 120;
+      const over = mouseY > rowTop && mouseY < rowTop + 22 && this.lmx() >= 0 && this.lmx() < cols.p + 120;
       if (over) this.hoverItem = it;
       if (over || (hoverComp && hoverComp === it)) {
         noStroke();
@@ -633,7 +656,7 @@ class Results {
 
     // node voltages
     const nx = cols.p + 160;
-    if (width - nx > 160) {
+    if (this.pw() - nx > 160) {
       let ny = top + 18;
       fill(110);
       textAlign(LEFT, CENTER);
@@ -692,7 +715,7 @@ class Results {
     const hoverComp = this.contains(mouseX, mouseY) ? null : this.itemUnderMouse();
     for (const it of this.items.slice(this.listScroll, this.listScroll + maxRows)) {
       const rowTop = y - RESULTS_ROW_H / 2;
-      const over = mouseX < lw && mouseY > rowTop && mouseY < rowTop + RESULTS_ROW_H;
+      const over = this.lmx() >= 0 && this.lmx() < lw && mouseY > rowTop && mouseY < rowTop + RESULTS_ROW_H;
       if (over) this.hoverItem = it;
       if (over || hoverComp === it) {
         noStroke();
@@ -1017,6 +1040,7 @@ class Results {
   handleMousePressed(mx, my) {
     if (!this.contains(mx, my)) return false;
     if (mouseButton !== LEFT) return true;
+    mx -= this.left();
     for (const h of this.hits) {
       if (mx >= h.x && mx <= h.x + h.w && my >= h.y && my <= h.y + h.h) {
         if (h.scope) {
@@ -1034,6 +1058,7 @@ class Results {
 
   handleMouseDragged(mx) {
     if (!this.scopeDrag) return false;
+    mx -= this.left();
     const s = this.scopeRect();
     this.t = Math.max(this.times[0], Math.min(this.endT, this.xToTime(Math.max(s.x, Math.min(s.x + s.w, mx)), s)));
     return true;
@@ -1048,6 +1073,7 @@ class Results {
   // mouse wheel over the panel: zoom the scope's time axis, or scroll the list
   handleWheel(mx, my, delta) {
     if (!this.contains(mx, my)) return false;
+    mx -= this.left();
     if (this.transient && !this.collapsed) {
       const s = this.scopeRect();
       if (mx >= s.x && mx <= s.x + s.w) {
@@ -1085,9 +1111,17 @@ class Results {
       return true;
     }
     if (lower === "t") {
-      askNumber("Move the time cursor to", "s", (v) => {
-        if (v < this.times[0] || v > this.endT) setStatus(`That time is not in the simulation (0 to ${eng(this.endT, "s")})`);
-        else { this.playing = false; this.setCursor(v); }
+      openDialog({
+        title: "Move the time cursor",
+        submitLabel: "Go",
+        fields: [{
+          key: "t", label: `Time (the run is 0 to ${eng(this.endT, "s")})`, unit: "s", value: siText(this.t),
+          check: (v) => (v < this.times[0] || v > this.endT ? `Must be between 0 and ${eng(this.endT, "s")}` : null),
+        }],
+        onSubmit: (v) => {
+          this.playing = false;
+          this.setCursor(v.t);
+        },
       });
       return true;
     }
@@ -1098,9 +1132,20 @@ class Results {
         return true;
       }
       const which = lower === "v" ? "v" : "i";
-      askNumber(`When does ${it.name}'s ${which === "v" ? "voltage" : "current"} reach`, which === "v" ? "V" : "A", (v) => {
-        this.playing = false;
-        this.findValue(it, which, v);
+      const what = which === "v" ? "voltage" : "current";
+      const unit = which === "v" ? "V" : "A";
+      const st = this.statsOf(it)[which];
+      openDialog({
+        title: `When does ${it.name}'s ${what} reach…`,
+        submitLabel: "Find",
+        hint: "Looks forward from the cursor",
+        fields: [{ key: "x", label: `${what[0].toUpperCase() + what.slice(1)} (it goes from ${eng(st.min, unit)} to ${eng(st.max, unit)})`, unit,
+          value: this.lastFind[which] !== undefined ? siText(this.lastFind[which]) : "" }],
+        onSubmit: (v) => {
+          this.playing = false;
+          this.lastFind[which] = v.x; // so V, Enter finds the next time it gets there
+          this.findValue(it, which, v.x);
+        },
       });
       return true;
     }

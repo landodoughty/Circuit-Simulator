@@ -29,13 +29,22 @@ void setStatus(String msg) {
   statusTime = millis();
 }
 
+//in a small red box at the top of the drawing area, gone after 4 seconds
 void drawStatus() {
   if (statusMessage.length() > 0 && millis() - statusTime < 4000) {
+    textSize(13);
+    float w = textWidth(statusMessage) + 28;
+    float cx = canvasMidX();
+    stroke(230, 160, 160);
+    strokeWeight(1);
+    fill(255, 240, 240);
+    rect(cx - w / 2, 12, w, 28, 6);
     noStroke();
-    fill(180, 0, 0);
-    textSize(16);
+    fill(170, 20, 20);
     textAlign(CENTER, CENTER);
-    text(statusMessage, width / 2, 85);
+    text(statusMessage, cx, 25);
+    strokeWeight(2);
+    noFill();
   }
 }
 
@@ -175,7 +184,7 @@ class Hit {
 }
 
 class Results {
-  boolean hidden = false;//Show/Hide Results button
+  boolean hidden = false;//"Results panel" toggle in the side column
   boolean collapsed = false;//panel folded down to its header
   String kind = null;//null, "dc" or "transient"
   ArrayList<ResultItem> items = new ArrayList<ResultItem>();
@@ -193,10 +202,10 @@ class Results {
   ResultItem focusItem;//last part clicked in the list
   int lastMillis = 0;
 
-  //box for the T, V and C keys
-  PopupInputBox box = new PopupInputBox(500, 35, 380, 60, "", "");
-  String boxMode = "";
+  //part the V and C dialogs are about, and the last values searched for (so V, Enter finds the next time)
   ResultItem boxItem;
+  float lastFindV = Float.NaN;
+  float lastFindC = Float.NaN;
 
   void clear() {
     kind = null;
@@ -213,7 +222,7 @@ class Results {
     scopeDrag = false;
     hoverItem = null;
     focusItem = null;
-    box.isActive = false;
+    boxItem = null;
   }
 
   boolean active() {
@@ -374,7 +383,7 @@ class Results {
   //part under the mouse, in the list or on the circuit
   ResultItem itemUnderMouse() {
     if (hoverItem != null) return hoverItem;
-    if (contains(mouseX, mouseY) || anyPopupActive()) return null;
+    if (contains(mouseX, mouseY) || anyPopupActive() || mouseX < left()) return null;
     for (ResultItem it : items) if (it.comp.isHovered()) return it;
     return null;
   }
@@ -460,21 +469,6 @@ class Results {
     float dtMs = now - lastMillis;
     lastMillis = now;
 
-    //box for the T, V and C keys
-    if (box.isActive) {
-      if (escapePressed) {
-        escapePressed = false;
-        box.isActive = false;
-        return;
-      }
-      box.update();
-      if (!box.isActive) {
-        float val = box.getValue();
-        if (!Float.isNaN(val)) applyBox(val);
-      }
-      return;
-    }
-
     if (!isTransient() || !playing) return;
     double span = view1 - view0;
     double nt = t + span / PLAY_SECONDS * (min(dtMs, 100) / 1000.0);
@@ -486,25 +480,16 @@ class Results {
     t = nt;
   }
 
-  void applyBox(float val) {
+  //answer from the T, V or C dialog
+  void applyBox(String purpose, float val) {
     playing = false;
-    if (boxMode.equals("t")) {
-      if (val < times[0] || val > endT) setStatus("That time is not in the simulation (0 to " + eng(endT, "s") + ")");
-      else setCursor(val);
+    if (purpose.equals("time")) {
+      setCursor(val);
     } else if (boxItem != null) {
-      findValue(boxItem, boxMode.equals("v"), val);
+      if (purpose.equals("findV")) lastFindV = val;
+      else lastFindC = val;
+      findValue(boxItem, purpose.equals("findV"), val);
     }
-  }
-
-  void ask(String mode, String prompt, String unit, ResultItem item) {
-    boxMode = mode;
-    boxItem = item;
-    box.prompt = prompt;
-    box.unit = unit;
-    box.x = width / 2 - box.w / 2;
-    box.popUp();
-    box.lastTyped = key;//so the key that opened the box isn't typed into it
-    box.lastTypedTime = millis();
   }
 
   void togglePlay() {
@@ -653,19 +638,43 @@ class Results {
     return height - panelHeight();
   }
 
+  //the panel sits right of the side column; it is drawn shifted by left(),
+  //so everything inside uses panel coordinates: 0 to pw() across, and lmx() for the mouse
+  float left() {
+    return SIDEBAR_W;
+  }
+
+  float pw() {
+    return width - left();
+  }
+
+  float lmx() {
+    return mouseX - left();
+  }
+
   boolean contains(float mx, float my) {
-    return showing() && my >= panelTop() && my <= height && mx >= 0 && mx <= width;
+    return showing() && my >= panelTop() && my <= height && mx >= left() && mx <= width;
+  }
+
+  //something under the mouse (screen coordinates) that can be clicked
+  boolean overClickable(float mx, float my) {
+    if (!contains(mx, my)) return false;
+    float x = mx - left();
+    for (Hit h : hits) {
+      if (!h.action.equals("scope") && x >= h.x && x <= h.x + h.w && my >= h.y && my <= h.y + h.h) return true;
+    }
+    return false;
   }
 
   float listWidth() {
-    return round(min(380, max(300, width * 0.32)));
+    return round(min(380, max(300, pw() * 0.32)));
   }
 
   //scope area: {x, w, voltage plot top, current plot top, plot height}
   float[] scopeRect() {
     float top = panelTop() + RESULTS_HEADER_H;
     float x = listWidth() + 70;
-    float w = width - x - 18;
+    float w = pw() - x - 18;
     float bodyH = height - top;
     float h = (bodyH - 10 - 26 - 12) / 2;
     return new float[] {x, w, top + 10, top + 10 + h + 12, h};
@@ -684,17 +693,20 @@ class Results {
     hoverItem = null;
     if (!showing()) return;
     float top = panelTop();
+    pushMatrix();
+    translate(left(), 0);
     noStroke();
     fill(250);
-    rect(0, top, width, height - top);
+    rect(0, top, pw(), height - top);
     stroke(180);
     strokeWeight(1);
-    line(0, top, width, top);
+    line(0, top, pw(), top);
     drawHeader(top);
     if (!collapsed) {
       if (isTransient()) drawTransientBody(top + RESULTS_HEADER_H);
       else drawDcBody(top + RESULTS_HEADER_H);
     }
+    popMatrix();
     strokeWeight(2);
     noFill();
   }
@@ -704,7 +716,7 @@ class Results {
     textSize(13);
     float w = textWidth(label) + 18;
     float x = xRight - w;
-    boolean over = mouseX > x && mouseX < x + w && mouseY > y && mouseY < y + 22;
+    boolean over = lmx() > x && lmx() < x + w && mouseY > y && mouseY < y + 22;
     stroke(160);
     strokeWeight(1);
     fill(over ? 225 : 240);
@@ -720,7 +732,7 @@ class Results {
   void drawHeader(float top) {
     noStroke();
     fill(238);
-    rect(0, top + 1, width, RESULTS_HEADER_H - 1);
+    rect(0, top + 1, pw(), RESULTS_HEADER_H - 1);
     fill(20);
     textSize(14);
     textAlign(LEFT, CENTER);
@@ -732,13 +744,13 @@ class Results {
     String info;
     if (isTransient()) {
       info = "t = " + eng(t, "s", 4) + "    0 to " + eng(endT, "s") + ", " + times.length + " points    " +
-        "Space: play   Left/Right, Up/Down: step   T: go to time   V/C: find a value   scroll the plot: zoom";
+        "click the plot to move the time, scroll it to zoom";
     } else {
       info = "Hover a part for its values. Node voltages are relative to ground (A).";
     }
     text(info, 24 + titleW, top + RESULTS_HEADER_H / 2 - 1);
 
-    float xr = width - 8;
+    float xr = pw() - 8;
     float by = top + 4;
     xr -= headerButton("X", xr, by, "close") + 6;
     xr -= headerButton(collapsed ? "Show" : "Hide", xr, by, "collapse") + 6;
@@ -787,7 +799,7 @@ class Results {
     for (int r = listScroll; r < min(items.size(), listScroll + maxRows); r++) {
       ResultItem it = items.get(r);
       float rowTop = y - 11;
-      boolean over = mouseY > rowTop && mouseY < rowTop + 22 && mouseX < cP + 120;
+      boolean over = mouseY > rowTop && mouseY < rowTop + 22 && lmx() >= 0 && lmx() < cP + 120;
       if (over) hoverItem = it;
       if (over || hoverPart == it) {
         noStroke();
@@ -830,7 +842,7 @@ class Results {
 
     //node voltages
     float nx = cP + 160;
-    if (width - nx > 160) {
+    if (pw() - nx > 160) {
       float ny = top + 18;
       fill(110);
       text("Node voltages", nx, ny);
@@ -879,7 +891,7 @@ class Results {
     for (int r = listScroll; r < min(items.size(), listScroll + maxRows); r++) {
       ResultItem it = items.get(r);
       float rowTop = y - RESULTS_ROW_H / 2;
-      boolean over = mouseX < lw && mouseY > rowTop && mouseY < rowTop + RESULTS_ROW_H;
+      boolean over = lmx() >= 0 && lmx() < lw && mouseY > rowTop && mouseY < rowTop + RESULTS_ROW_H;
       if (over) hoverItem = it;
       if (over || hoverPart == it) {
         noStroke();
@@ -1202,16 +1214,13 @@ class Results {
   }
 
   //box for the T, V and C keys, drawn on top of everything
-  void drawBox() {
-    if (box.isActive) box.show();
-  }
-
   //----- input -----
 
   //returns true if the press was on the panel (so the circuit should ignore it)
   boolean handleMousePressed(float mx, float my) {
     if (!contains(mx, my)) return false;
     if (mouseButton != LEFT) return true;
+    mx -= left();
     for (Hit hit : hits) {
       if (mx >= hit.x && mx <= hit.x + hit.w && my >= hit.y && my <= hit.y + hit.h) {
         if (hit.action.equals("scope")) {
@@ -1237,6 +1246,7 @@ class Results {
 
   boolean handleMouseDragged(float mx) {
     if (!scopeDrag) return false;
+    mx -= left();
     float[] s = scopeRect();
     t = Math.max(times[0], Math.min(endT, xToTime(constrain(mx, s[0], s[0] + s[1]), s)));
     return true;
@@ -1251,6 +1261,7 @@ class Results {
   //mouse wheel over the panel: zoom the scope's time axis, or scroll the list
   boolean handleWheel(float mx, float my, float count) {
     if (!contains(mx, my)) return false;
+    mx -= left();
     if (isTransient() && !collapsed) {
       float[] s = scopeRect();
       if (mx >= s[0] && mx <= s[0] + s[1]) {
@@ -1295,7 +1306,9 @@ class Results {
       return true;
     }
     if (lower == 't') {
-      ask("t", "Move the time cursor to", "s", null);
+      Dialog d = new Dialog("time", "Move the time cursor", "Go");
+      d.addNumber("t", "Time (the run is 0 to " + eng(endT, "s") + ")", "s", siText(t), "time");
+      openDialog(d);
       return true;
     }
     if (lower == 'v' || lower == 'c') {
@@ -1305,7 +1318,15 @@ class Results {
         return true;
       }
       boolean v = lower == 'v';
-      ask(v ? "v" : "c", "When does " + it.name + "'s " + (v ? "voltage" : "current") + " reach", v ? "V" : "A", it);
+      String what = v ? "voltage" : "current";
+      String unit = v ? "V" : "A";
+      float[] st = statsOf(it)[v ? 0 : 1];
+      Dialog d = new Dialog(v ? "findV" : "findC", "When does " + it.name + "'s " + what + " reach...", "Find");
+      d.hint = "Looks forward from the cursor";
+      float last = v ? lastFindV : lastFindC;
+      d.addNumber("x", (v ? "Voltage" : "Current") + " (it goes from " + eng(st[0], unit) + " to " + eng(st[1], unit) + ")", unit, Float.isNaN(last) ? "" : siText(last), null);
+      boxItem = it;
+      openDialog(d);
       return true;
     }
     return false;

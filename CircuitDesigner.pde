@@ -9,26 +9,18 @@ boolean showGrid = true;
 boolean showJunction = true;
 boolean showLabel = true;
 boolean showCrosshair = false;
-Button showGridButton;
-Button showJunctionButton;
-Button showLabelButton;
-Button showCrosshairButton;
-Button showResultsButton;
-Button resetButton;
 color highlightColor = 0xff1F6FD1;//color of a component/wire the mouse would pick up
 
 
 class Circuit {
   //arrays for main objects
   ArrayList<Curve> curves;
-  ArrayList<Button> buttons;
   ArrayList<Component> components;
   HashMap<Integer, CircuitNode> nodes = new HashMap<Integer, CircuitNode>();
 
   
   //current objects
   Curve currentCurve;
-  String currentComponent;
 
   //moving an existing component (wires attached to it follow along)
   Component movingComp;
@@ -46,57 +38,15 @@ class Circuit {
   int movePressX, movePressY;
   boolean moveDidMove = false;
 
-  //editing the value of an existing component
-  Component editingComp;
-
 
 
   public Circuit() {
     //arrays
     curves = new ArrayList<Curve>();
-    buttons = new ArrayList<Button>();
     components = new ArrayList<Component>();
-    
-    //create buttons
-    showGridButton = new Button(width-65, 35, 120, 60, color(150, 150, 150), "Show/Hide Grid");
-    showJunctionButton = new Button(width-65, 105, 120, 60, color(150, 150, 150), "Show/Hide Nodes");
-    showLabelButton = new Button(width-65, 175, 120, 60, color(150, 150, 150), "Show/Hide Labels");
-    showCrosshairButton = new Button(width-65, 245, 120, 60, color(150, 150, 150), "Show/Hide Crosshair");
-    showResultsButton = new Button(width-65, 315, 120, 60, color(150, 150, 150), "Show/Hide Results");
-    resetButton = new Button(width-65, 385, 120, 60, color(150, 150, 150), "Reset");
-
-
-    //setup of all the buttons for the circuit
-    buttons.add(new Button(55, 35, 100, 60, color(150, 150, 150), "Source"));
-    buttons.add(new Button(55, 105, 100, 60, color(150, 150, 150), "Resistor"));
-    buttons.add(new Button(55, 175, 100, 60, color(150, 150, 150), "Capacitor"));
-    buttons.add(new Button(55, 245, 100, 60, color(150, 150, 150), "Inductor"));
-
-    //these can be reneabled to draw circuits with them but they are unable to be simulated
-    //buttons.add(new Button(55, 315, 100, 60, color(150, 150, 150), "Diode"));
-    //buttons.add(new Button(55, 385, 100, 60, color(150, 150, 150), "Switch"));
-    //buttons.add(new Button(55, 455, 100, 60, color(150, 150, 150), "Voltmeter"));
-    //buttons.add(new Button(55, 525, 100, 60, color(150, 150, 150), "Ammeter"));
+    //the buttons for adding parts, simulating, display settings and reset are in the side column (Ui.pde)
+    //Diode, Switch, Voltmeter and Ammeter can still be drawn (add them to PART_TYPES) but they can't be simulated
   }
-
-  //input box
-  PopupInputBox input = new PopupInputBox(width/2, 35, 200, 60, "Type Component Value", "");
-  PopupInputBox input2 = new PopupInputBox(width/2, 35, 200, 60, "Type Starting Voltage/Current", "");
-  PopupInputBox editBox = new PopupInputBox(width/2, 35, 300, 60, "Type New Component Value", "");
-  PopupInputBox editBox2 = new PopupInputBox(width/2, 35, 300, 60, "Type New Starting Voltage/Current", "");
-
-  //popups for a source's type and settings (used for new sources and for editing one)
-  ChoicePopup sourceChoice = new ChoicePopup("Choose the source type (click, or press 1-5)", WAVEFORMS);
-  PopupInputBox sourceValueBox = new PopupInputBox(width/2, 35, 300, 60, "Type Source Voltage", "V");
-  PopupInputBox freqBox = new PopupInputBox(width/2, 35, 300, 60, "Type Frequency", "Hz");
-  PopupInputBox offsetBox = new PopupInputBox(width/2, 35, 300, 60, "Type DC Offset", "V");
-  Component sourceTarget;//source the popups are for
-  boolean sourceIsNew;//new sources are removed if escape is pressed
-  String origWaveform;//an edited source's settings, put back if escape is pressed
-  float origValue, origFrequency, origOffset;
-
-  //asks before clearing the whole circuit
-  ChoicePopup resetChoice = new ChoicePopup("Clear the whole circuit?", new String[] {"Yes, clear", "Cancel"});
 
   //remove everything and put the view back to normal
   void clearAll() {
@@ -107,189 +57,123 @@ class Circuit {
     movingComp = null;
     movingWires.clear();
     dragCurve = null;
-    editingComp = null;
-    sourceTarget = null;
     sim = null;
-    simulate = false;
     results.clear();
     resetView();
   }
 
-  boolean sourceDialogActive() {
-    return sourceChoice.isActive || sourceValueBox.isActive || freqBox.isActive || offsetBox.isActive;
+  //part following the mouse waiting to be placed, or null
+  Component placingComponent() {
+    for (Component comp : components) {
+      if (comp.beingPlaced) return comp;
+    }
+    return null;
   }
 
-  //ask for a source's type and settings, new sources are placed afterwards
-  void startSourceDialog(Component source, boolean isNew) {
-    sourceTarget = source;
-    sourceIsNew = isNew;
-    origWaveform = source.waveform;
-    origValue = source.value;
-    origFrequency = source.frequency;
-    origOffset = source.offset;
-    int current = 0;
-    for (int i = 0; i < WAVEFORMS.length; i++) {
-      if (WAVEFORMS[i].equals(source.waveform)) current = i;
+  //stop whatever is half done: a wire being drawn ends where it is,
+  //a part being placed is dropped and anything being moved goes back
+  void finishEditing() {
+    cancelMove();
+    for (int i = components.size() - 1; i >= 0; i--) {
+      if (components.get(i).beingPlaced) components.remove(i);
     }
-    sourceChoice.popUp(current);
+    if (currentCurve != null && currentCurve.active) endCurrentCurve();
   }
 
-  void updateSourceDialog() {
-    if (escapePressed) {
-      escapePressed = false;
-      sourceChoice.isActive = false;
-      sourceValueBox.isActive = false;
-      freqBox.isActive = false;
-      offsetBox.isActive = false;
-      if (sourceIsNew) {
-        components.remove(sourceTarget);
-      } else {
-        sourceTarget.waveform = origWaveform;
-        sourceTarget.value = origValue;
-        sourceTarget.frequency = origFrequency;
-        sourceTarget.offset = origOffset;
-      }
-      sourceTarget = null;
-      return;
-    }
-    //editing keeps the current settings in the boxes, but a newly picked wave type starts fresh
-    boolean wasWave = !sourceIsNew && !sourceTarget.waveform.equals("DC");
+  //add-a-part button or number key
+  void requestAdd(String type) {
+    if (dialog != null) return;
+    finishEditing();
+    openPartDialog(type, null);
+  }
 
-    if (sourceChoice.isActive) {
-      sourceChoice.update();
-      if (!sourceChoice.isActive) {
-        boolean keepWave = wasWave;
-        sourceTarget.waveform = WAVEFORMS[sourceChoice.chosen];
-        if (sourceTarget.waveform.equals("DC")) {
-          sourceValueBox.prompt = "Type Source Voltage";
-        } else {
-          sourceValueBox.prompt = "Type Amplitude (peak voltage)";
-          if (!keepWave) {
-            sourceTarget.frequency = 0;
-            sourceTarget.offset = 0;
-          }
-        }
-        sourceValueBox.popUp(sourceIsNew ? "" : str(sourceTarget.value));
+  //ask before clearing everything (Cancel has focus so Enter doesn't clear by accident)
+  void confirmReset() {
+    if (dialog != null) return;
+    finishEditing();
+    int parts = components.size();
+    int wires = curves.size();
+    Dialog d = new Dialog("reset", "Reset the circuit?", "Reset");
+    if (parts + wires > 0) {
+      d.message = "This removes all " + parts + " part" + (parts == 1 ? "" : "s") + " and " + wires + " wire" + (wires == 1 ? "" : "s") + ",\nthe results, and the zoom. It can't be undone.";
+    } else {
+      d.message = "The circuit is already empty. This puts the view back to normal.";
+    }
+    d.danger = true;
+    d.cancelFocused = true;
+    d.w = 380;
+    openDialog(d);
+  }
+
+  //one dialog with all of a part's settings; comp is the part being edited, or null for a new one
+  void openPartDialog(String type, Component comp) {
+    String noun = type.toLowerCase();
+    Dialog d = new Dialog(comp == null ? "add" : "edit", comp == null ? "Add " + withArticle(noun) : "Edit " + noun, comp == null ? "Add" : "Save");
+    d.partType = type;
+    d.target = comp;
+    if (comp == null) d.hint = "Then click to place it   R rotates";
+    if (type.equals("Source")) {
+      boolean wasWave = comp != null && !comp.waveform.equals("DC");
+      int pick = 0;
+      if (comp != null) {
+        for (int i = 0; i < WAVEFORMS.length; i++) if (WAVEFORMS[i].equals(comp.waveform)) pick = i;
       }
+      d.addChoice("wave", "Type", WAVE_NAMES, pick);
+      DialogField v = d.addNumber("value", "Voltage", "V", comp == null ? "" : siText(comp.value), null);
+      v.altLabel = "Amplitude (peak voltage)";
+      v.example = "Examples: 5, 12, -3.3, 500m";
+      DialogField fr = d.addNumber("frequency", "Frequency", "Hz", wasWave ? siText(comp.frequency) : "", "positive");
+      fr.waveOnly = true;
+      fr.example = "Examples: 60, 1k, 2.5M";
+      DialogField off = d.addNumber("offset", "DC offset (added to the wave)", "V", wasWave ? siText(comp.offset) : "0", null);
+      off.waveOnly = true;
+      openDialog(d);
+      if (comp != null) d.focus = 1;//editing starts on the voltage, a new source starts by picking its type
       return;
     }
-    if (sourceValueBox.isActive) {
-      sourceValueBox.update();
-      if (!sourceValueBox.isActive) {
-        sourceTarget.value = sourceValueBox.getValue();
-        if (sourceTarget.waveform.equals("DC")) {
-          sourceTarget.frequency = 0;
-          sourceTarget.offset = 0;
-          finishSourceDialog();
-        } else {
-          freqBox.popUp(sourceTarget.frequency > 0 ? str(sourceTarget.frequency) : "");
-        }
-      }
+    String quantity = type.equals("Resistor") ? "Resistance" : type.equals("Capacitor") ? "Capacitance" : "Inductance";
+    String example = type.equals("Resistor") ? "Examples: 100, 4.7k, 1M" : type.equals("Capacitor") ? "Examples: 10u, 100n, 2.2m" : "Examples: 1m, 10u, 2.5";
+    d.addNumber("value", quantity, unitOf(type), comp == null ? "" : siText(comp.value), "positive").example = example;
+    if (type.equals("Capacitor") || type.equals("Inductor")) {
+      boolean cap = type.equals("Capacitor");
+      d.addNumber("start", cap ? "Starting voltage" : "Starting current", cap ? "V" : "A", comp == null ? "0" : siText(comp.startingValue), null).example = "Usually 0";
+    }
+    openDialog(d);
+  }
+
+  //copy what was typed in a part dialog onto a component
+  void applyValues(Component comp, Dialog d) {
+    if (comp.type.equals("Source")) {
+      comp.waveform = WAVEFORMS[d.field("wave").pick];
+      comp.value = d.value("value");
+      boolean dc = comp.waveform.equals("DC");
+      comp.frequency = dc ? 0 : d.value("frequency");
+      comp.offset = dc ? 0 : d.value("offset");
       return;
     }
-    if (freqBox.isActive) {
-      freqBox.update();
-      if (!freqBox.isActive) {
-        sourceTarget.frequency = freqBox.getValue();
-        offsetBox.popUp(str(sourceTarget.offset));
-      }
-      return;
-    }
-    if (offsetBox.isActive) {
-      offsetBox.update();
-      if (!offsetBox.isActive) {
-        sourceTarget.offset = offsetBox.getValue();
-        finishSourceDialog();
-      }
+    comp.value = d.value("value");
+    comp.startingValue = d.field("start") == null ? 0 : d.value("start");
+  }
+
+  //end the wire being drawn at its last point (a wire with no points but its start is removed)
+  void endCurrentCurve() {
+    if (currentCurve == null || !currentCurve.active || currentCurve.end != null) return;
+    if (currentCurve.points.size() > 2) {
+      currentCurve.active = false;
+      int x = (int) currentCurve.points.get(currentCurve.points.size()-1).x;
+      int y = (int) currentCurve.points.get(currentCurve.points.size()-1).y;
+      currentCurve.end = addNode(x, y);
+    } else {
+      currentCurve.start.numConnections--;
+      curves.remove(currentCurve);
+      removeIfOrphan(currentCurve.start);
+      currentCurve = null;
     }
   }
 
-  void finishSourceDialog() {
-    if (!sourceIsNew) invalidateResults();
-    sourceTarget = null;
-  }
   void update() {
-
-    //if input box is active then only update that
-    if (input !=null && input.isActive) {
-      if (escapePressed) {
-        input.isActive=false;
-        components.remove(components.size()-1);
-        return;
-      }
-      input.update();
-      if (!input.isActive&&(currentComponent == "Capacitor" || currentComponent == "Inductor")) {
-        input2.popUp();
-      }
-      return;
-    }
-    
-    //second input box for if capacitor and inductor starting value is needed to be set
-    if (input2.isActive) {
-      if (escapePressed) {
-        input2.isActive=false;
-        components.remove(components.size()-1);
-        return;
-      }
-      input2.update();
-      return;
-    }
-
-    //asking whether to clear the whole circuit
-    if (resetChoice.isActive) {
-      if (escapePressed) {
-        escapePressed = false;
-        resetChoice.isActive = false;
-        return;
-      }
-      resetChoice.update();
-      if (!resetChoice.isActive) {
-        //ignore the rest of this press so it doesn't land on whatever is under the popup
-        if (mousePressed) pressConsumed = true;
-        if (resetChoice.chosen == 0) clearAll();
-      }
-      return;
-    }
-
-    //popups asking for a source's type and settings
-    if (sourceDialogActive()) {
-      updateSourceDialog();
-      return;
-    }
-
-    //input boxes for changing the value of an existing component
-    if (editBox.isActive) {
-      if (escapePressed) {
-        escapePressed = false;
-        editBox.isActive = false;
-        editingComp = null;
-        return;
-      }
-      editBox.update();
-      if (!editBox.isActive) {
-        editingComp.value = editBox.getValue();
-        invalidateResults();
-        if (editingComp.type == "Capacitor" || editingComp.type == "Inductor") {
-          editBox2.popUp(str(editingComp.startingValue));
-        } else {
-          editingComp = null;
-        }
-      }
-      return;
-    }
-    if (editBox2.isActive) {
-      if (escapePressed) {
-        escapePressed = false;
-        editBox2.isActive = false;
-        editingComp = null;
-        return;
-      }
-      editBox2.update();
-      if (!editBox2.isActive) {
-        editingComp.startingValue = editBox2.getValue();
-        invalidateResults();
-        editingComp = null;
-      }
+    //nothing in the circuit changes while a dialog is open
+    if (dialog != null) {
       return;
     }
 
@@ -299,56 +183,8 @@ class Circuit {
       return;
     }
 
-    //this mouse press was used to pick up or drop something, so ignore it until released
+    //this mouse press was used by a button, a dialog or to pick up or drop something, so ignore it until released
     if (pressConsumed) {
-      return;
-    }
-
-    //update status buttons, if one of them is pressed then do that and return so that nothing is accidentally placed there
-    showGridButton.update();
-    if (showGridButton.isPressed) {
-      showGrid = !showGrid;
-      delay(100);
-      return;
-    }
-
-    //see above
-    showJunctionButton.update();
-    if (showJunctionButton.isPressed) {
-      showJunction = !showJunction;
-      delay(100);
-      return;
-    }
-
-    //see above
-    showLabelButton.update();
-    if (showLabelButton.isPressed) {
-      showLabel = !showLabel;
-      delay(100);
-      return;
-    }
-
-    //see above
-    showCrosshairButton.update();
-    if (showCrosshairButton.isPressed) {
-      showCrosshair = !showCrosshair;
-      delay(100);
-      return;
-    }
-
-    //see above
-    showResultsButton.update();
-    if (showResultsButton.isPressed) {
-      results.hidden = !results.hidden;
-      delay(100);
-      return;
-    }
-
-    //clear the whole circuit (asks first, Cancel is highlighted)
-    resetButton.update();
-    if (resetButton.isPressed) {
-      resetChoice.popUp(1);
-      pressConsumed = true;
       return;
     }
 
@@ -362,45 +198,9 @@ class Circuit {
           escapePressed=false;
           return;
         }
-        //update value from input box
-        //(sources get their values from the source dialog instead)
-        if (c.type != "Switch" && c.type != "Voltmeter" && c.type != "Ammeter"&& c.type != "Diode" && c.type != "Source") {
-          c.value = input.getValue();
-          c.startingValue = input2.getValue();
-        }
         return;
       }
     }
-
-    //check for component button presses
-    for (Button b : buttons) {
-      b.update();
-      if (b.isPressed) {
-        currentComponent = b.label;
-        if (millis()>100+lastCircuitFinishedTime) {
-          lastCircuitFinishedTime = millis();
-
-          //sources ask for their type (DC, AC, ...) and settings first
-          if (b.label == "Source") {
-            Component source = new Component(0, b.label);
-            components.add(source);
-            startSourceDialog(source, true);
-            return;
-          }
-
-          //open input box
-          if (b.label != "Switch" && b.label != "Voltmeter" && b.label != "Ammeter"&& b.label != "Diode") {
-            input.popUp();
-          }
-
-          //place new component
-          components.add(new Component(0, b.label));
-          return;
-        }
-      }
-    }
-
-
 
     //if none of the aboce things are happening and left mouse hit
     if (mousePressed&&mouseButton==LEFT) {
@@ -481,27 +281,7 @@ class Circuit {
 
         //println(currentCurve.points.size());
 
-        //safety check
-        if (currentCurve.active&&currentCurve.end==null) {
-          //if curve has more than just an end point end at last point
-          if (currentCurve.points.size()>2) {
-            currentCurve.active = false;
-            int x = (int) currentCurve.points.get(currentCurve.points.size()-1).x;
-            int y = (int) currentCurve.points.get(currentCurve.points.size()-1).y;
-            currentCurve.end= addNode(x, y);
-
-            //if curve is no points other than the start delete curve
-          } else {
-            currentCurve.start.numConnections--;
-            curves.remove(curves.size()-1);
-
-            float k = currentCurve.start.x + currentCurve.start.y * pow(10, (round(log((float) width) / log(10.0)) ) ) * 10;
-            if (nodes.get((int) k ).numConnections <1 && !nodes.get((int) k ).permanent) {
-              nodes.remove((int)k);
-            }
-            currentCurve = null;
-          }
-        }
+        endCurrentCurve();
       }
     }
   }
@@ -607,43 +387,6 @@ class Circuit {
     //simulation values on the parts and nets
     results.drawOverlay();
     popMatrix();
-    if (zoom != 1) {
-      fill(0);
-      textSize(14);
-      textAlign(LEFT, BOTTOM);
-      text("Zoom " + round(zoom * 100) + "%  (0: reset)", 120, height - 5);
-      noFill();
-    }
-
-    //draw buttons
-    for (Button b : buttons) {
-      b.drawButton();
-    }
-    showGridButton.drawButton();
-    showJunctionButton.drawButton();
-    showLabelButton.drawButton();
-    showCrosshairButton.drawButton();
-    showResultsButton.drawButton();
-    resetButton.drawButton();
-
-    //draw input box
-    if (input.isActive) {
-      input.show();
-    }
-    if (input2.isActive) {
-      input2.show();
-    }
-    if (editBox.isActive) {
-      editBox.show();
-    }
-    if (editBox2.isActive) {
-      editBox2.show();
-    }
-    sourceChoice.show();
-    sourceValueBox.show();
-    freqBox.show();
-    offsetBox.show();
-    resetChoice.show();
   }
 
   //----- moving, editing and deleting existing components and wires -----
@@ -691,11 +434,9 @@ class Circuit {
     return null;
   }
 
+  //mouse over the side column
   boolean overAnyButton() {
-    for (Button b : buttons) {
-      if (b.over()) return true;
-    }
-    return showGridButton.over() || showJunctionButton.over() || showLabelButton.over() || showCrosshairButton.over() || showResultsButton.over() || resetButton.over();
+    return mouseX < SIDEBAR_W;
   }
 
   //component a click would pick up right now (clicking a node still starts a wire)
@@ -895,12 +636,7 @@ class Circuit {
     if (!isIdle()) return;
     Component comp = componentAtMouse();
     if (comp == null || comp.type == "Switch" || comp.type == "Voltmeter" || comp.type == "Ammeter" || comp.type == "Diode") return;
-    if (comp.type == "Source") {
-      startSourceDialog(comp, false);
-      return;
-    }
-    editingComp = comp;
-    editBox.popUp(str(comp.value));
+    openPartDialog(comp.type, comp);
   }
 
   //delete the node, component or wire under the mouse,
@@ -1134,56 +870,6 @@ class CircuitNode {
 
 //----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
-// class for creating a button that can be used to trigger events
-class Button {
-  //variables
-  float x, y, w, h;
-  color btnColor;
-  boolean isPressed;
-  String label;
-
-  Button(float x, float y, float w, float h, color btnColor, String label) {
-    this.x = x - w / 2; // Centering the button
-    this.y = y - h / 2;
-    this.w = w;
-    this.h = h;
-    this.btnColor = btnColor;
-    this.isPressed = false;
-    this.label = label;
-  }
-
-  void update() {
-    //check for press
-    if (mousePressed && mouseButton == LEFT &&
-      mouseX > x && mouseX < x + w &&
-      mouseY > y && mouseY < y + h) {
-      isPressed = true;
-    } else {
-      isPressed = false;
-    }
-  }
-
-  //is the mouse over the button
-  boolean over() {
-    return mouseX > x && mouseX < x + w && mouseY > y && mouseY < y + h;
-  }
-
-  void drawButton() {
-    fill(isPressed ? btnColor - 50 : btnColor); // Darken when pressed
-    stroke(0);
-    strokeWeight(2);
-    rect(x, y, w, h, 10); // Rounded corners
-
-    fill(0);
-    textAlign(CENTER, CENTER);
-    textSize(16);
-    text(label, x + w / 2, y + h / 2);
-    noFill();
-  }
-}
-
-//----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-
 //class for creating connection between nodes
 
 class Curve {
@@ -1292,7 +978,6 @@ class Component {
   Component(float val, String type) {
     this.value = val;
     this.type = type;
-    delay(100);
 
     //println(value);
   }

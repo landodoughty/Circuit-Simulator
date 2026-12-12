@@ -120,30 +120,42 @@ class Circuit {
     this.placing = null; // new component currently following the mouse
     this.moveState = null; // existing component being moved
     this.segDrag = null; // wire segment being moved
-
-    this.buttons = COMPONENT_TYPES.map((label) => new Button(label));
-    this.toggleButtons = [
-      new Button("Show/Hide Grid", () => (showGrid = !showGrid)),
-      new Button("Show/Hide Nodes", () => (showJunction = !showJunction)),
-      new Button("Show/Hide Labels", () => (showLabel = !showLabel)),
-      new Button("Show/Hide Crosshair", () => (showCrosshair = !showCrosshair)),
-      new Button("Show/Hide Results", () => (results.hidden = !results.hidden)),
-      new Button("Reset", () => this.confirmReset()),
-    ];
-    this.layout();
   }
 
-  // position buttons (called again when the window is resized)
-  layout() {
-    this.buttons.forEach((b, i) => b.setRect(55, 35 + 70 * i, 100, 60));
-    this.toggleButtons.forEach((b, i) => b.setRect(width - 85, 35 + 70 * i, 160, 60));
-  }
-
-  // ask before clearing everything (Cancel is highlighted so Enter doesn't clear by accident)
+  // ask before clearing everything (Cancel has focus so Enter doesn't clear by accident)
   confirmReset() {
-    chooseOption("Clear the whole circuit?", ["Yes, clear", "Cancel"], 1, (i) => {
-      if (i === 0) this.reset();
+    if (activePopup) return;
+    this.finishEditing();
+    const parts = this.components.length;
+    const wires = this.curves.length;
+    openDialog({
+      title: "Reset the circuit?",
+      message: parts || wires
+        ? `This removes all ${parts} part${parts === 1 ? "" : "s"} and ${wires} wire${wires === 1 ? "" : "s"},\nthe results, and the zoom. It can't be undone.`
+        : "The circuit is already empty. This puts the view back to normal.",
+      submitLabel: "Reset",
+      danger: true,
+      defaultCancel: true,
+      onSubmit: () => this.reset(),
     });
+  }
+
+  // stop whatever is half done: a wire being drawn ends where it is,
+  // a part being placed is dropped and anything being moved goes back
+  finishEditing() {
+    this.cancelMove();
+    if (this.placing) {
+      this.components.splice(this.components.indexOf(this.placing), 1);
+      this.placing = null;
+    }
+    if (this.currentCurve && this.currentCurve.active) this.handleEnter();
+  }
+
+  // add-a-part button or number key
+  requestAdd(type) {
+    if (activePopup) return;
+    this.finishEditing();
+    this.startComponent(type);
   }
 
   // remove every component, wire and node, and go back to the starting view
@@ -176,31 +188,11 @@ class Circuit {
       return;
     }
 
-    // toggle buttons
-    if (mouseButton === LEFT) {
-      for (const b of this.toggleButtons) {
-        if (b.contains(mouseX, mouseY)) {
-          b.action();
-          return;
-        }
-      }
-    }
-
     // place the component being moved
     if (this.placing) {
       this.placing.place();
       this.placing = null;
       return;
-    }
-
-    // component buttons
-    if (mouseButton === LEFT) {
-      for (const b of this.buttons) {
-        if (b.contains(mouseX, mouseY)) {
-          this.startComponent(b.label);
-          return;
-        }
-      }
     }
 
     const wx = worldMouseX();
@@ -255,30 +247,87 @@ class Circuit {
 
   // ask for the component's value(s), then let the user place it
   startComponent(type) {
-    const begin = (value, startingValue) => {
-      const comp = new Component(type, value, startingValue);
+    const begin = (vals) => {
+      const comp = new Component(type, 0, 0);
+      this.applyValues(comp, vals);
       this.components.push(comp);
       this.placing = comp;
       comp.followMouse();
     };
     if (UNVALUED_TYPES.includes(type)) {
-      begin(0, 0);
+      begin(null);
       return;
     }
+    this.partDialog(type, null, begin);
+  }
+
+  // copy what was typed in the part dialog onto a component
+  applyValues(comp, vals) {
+    if (!vals) return;
+    if (comp.type === "Source") {
+      comp.waveform = WAVEFORMS[vals.wave];
+      comp.value = vals.value;
+      const dc = comp.waveform === "DC";
+      comp.frequency = dc ? 0 : vals.frequency;
+      comp.offset = dc ? 0 : vals.offset;
+      return;
+    }
+    comp.value = vals.value;
+    comp.startingValue = Number.isFinite(vals.start) ? vals.start : 0;
+  }
+
+  // one dialog with all of a part's settings; comp is the part being edited, or null for a new one
+  partDialog(type, comp, done) {
+    const noun = PART_INFO[type] ? PART_INFO[type].noun : type.toLowerCase();
+    const positive = (v) => (v > 0 ? null : "Must be more than 0");
+    const fields = [];
+    let summary = null;
+    let focus = 0;
     if (type === "Source") {
-      this.sourceDialog(null, (wave) => {
-        begin(wave.value, 0);
-        Object.assign(this.placing, wave);
+      const isWave = (d) => d.choice("wave") !== 0;
+      const wasWave = comp && comp.waveform !== "DC";
+      fields.push({
+        key: "wave", kind: "choice", label: "Type",
+        options: WAVEFORMS.map((w) => w.replace(" (AC)", "")),
+        choice: comp ? Math.max(0, WAVEFORMS.indexOf(comp.waveform)) : 0,
+        glyph: (k) => (k === 0 ? [[-14, -3], [14, -3]] : waveGlyph(WAVEFORMS[k])),
       });
-      return;
-    }
-    askNumber(`Type ${type} Value`, UNITS[type] || "", (value) => {
+      fields.push({
+        key: "value", label: (d) => (isWave(d) ? "Amplitude (peak voltage)" : "Voltage"), unit: "V",
+        value: comp ? siText(comp.value) : "", example: "Examples: 5, 12, -3.3, 500m",
+      });
+      fields.push({
+        key: "frequency", label: "Frequency", unit: "Hz", visible: isWave, check: positive,
+        value: wasWave ? siText(comp.frequency) : "", example: "Examples: 60, 1k, 2.5M",
+      });
+      fields.push({
+        key: "offset", label: "DC offset (added to the wave)", unit: "V", visible: isWave,
+        value: wasWave ? siText(comp.offset) : "0",
+      });
+      summary = (v) => {
+        if (v.wave === 0 || !(v.frequency > 0) || !Number.isFinite(v.value) || !Number.isFinite(v.offset)) return null;
+        const a = Math.abs(v.value);
+        return `One cycle every ${engShort(1 / v.frequency, "s")} · goes from ${engTrim(v.offset - a, "V")} to ${engTrim(v.offset + a, "V")}`;
+      };
+      focus = comp ? 1 : 0; // a new source starts by picking its type
+    } else {
+      const quantity = { Resistor: "Resistance", Capacitor: "Capacitance", Inductor: "Inductance" }[type] || "Value";
+      const examples = { Resistor: "Examples: 100, 4.7k, 1M", Capacitor: "Examples: 10u, 100n, 2.2m", Inductor: "Examples: 1m, 10u, 2.5" };
+      fields.push({ key: "value", label: quantity, unit: UNITS[type] || "", value: comp ? siText(comp.value) : "", check: positive, example: examples[type] });
       if (type === "Capacitor" || type === "Inductor") {
-        const prompt = type === "Capacitor" ? "Type Starting Voltage" : "Type Starting Current";
-        askNumber(prompt, START_UNITS[type], (start) => begin(value, start));
-      } else {
-        begin(value, 0);
+        fields.push({
+          key: "start", label: type === "Capacitor" ? "Starting voltage" : "Starting current", unit: START_UNITS[type],
+          value: comp ? siText(comp.startingValue) : "0", example: "Usually 0",
+        });
       }
+    }
+    const name = comp && comp.designator ? `${comp.designator} (${noun})` : noun;
+    openDialog({
+      title: comp ? `Edit ${name}` : `Add ${withArticle(noun)}`,
+      submitLabel: comp ? "Save" : "Add",
+      hint: comp ? null : "Then click to place it · R rotates",
+      fields, summary, focus,
+      onSubmit: (vals) => done(vals),
     });
   }
 
@@ -364,7 +413,7 @@ class Circuit {
 
   // what a click would pick up right now (for highlighting)
   hoverTarget() {
-    if (!this.isIdle() || this.nodeAtMouse() || results.contains(mouseX, mouseY)) return null;
+    if (!this.isIdle() || this.nodeAtMouse() || this.overUi()) return null;
     const comp = this.componentAtMouse();
     if (comp) return comp;
     const wire = this.wireAtMouse();
@@ -493,52 +542,15 @@ class Circuit {
     return false;
   }
 
-  // ask for a source's waveform and its settings, then call done({ waveform, value, frequency, offset }).
-  // comp is the source being edited (its settings start in the boxes), or null for a new one.
-  sourceDialog(comp, done) {
-    const selected = comp ? WAVEFORMS.indexOf(comp.waveform) : 0;
-    chooseOption("Choose the source type (click, or press 1-5)", WAVEFORMS, selected, (i) => {
-      const waveform = WAVEFORMS[i];
-      const editingWave = comp && comp.waveform !== "DC";
-      if (waveform === "DC") {
-        askNumber("Type Source Voltage", "V", (value) => {
-          done({ waveform, value, frequency: 0, offset: 0 });
-        }, null, comp ? String(comp.value) : "");
-        return;
-      }
-      askNumber("Type Amplitude (peak voltage)", "V", (value) => {
-        askNumber("Type Frequency", "Hz", (frequency) => {
-          askNumber("Type DC Offset", "V", (offset) => {
-            done({ waveform, value, frequency, offset });
-          }, null, editingWave ? String(comp.offset) : "0");
-        }, null, editingWave ? String(comp.frequency) : "");
-      }, null, comp ? String(comp.value) : "");
-    });
-  }
-
-  // change the value of the component under the mouse
+  // change the values of the component under the mouse
   editHovered() {
     if (!this.isIdle()) return false;
     const comp = this.componentAtMouse();
     if (!comp || UNVALUED_TYPES.includes(comp.type)) return false;
-    if (comp.type === "Source") {
-      this.sourceDialog(comp, (wave) => {
-        Object.assign(comp, wave);
-        this.invalidateResults();
-      });
-      return true;
-    }
-    askNumber(`Type New ${comp.type} Value`, UNITS[comp.type] || "", (value) => {
-      comp.value = value;
+    this.partDialog(comp.type, comp, (vals) => {
+      this.applyValues(comp, vals);
       this.invalidateResults();
-      if (comp.type === "Capacitor" || comp.type === "Inductor") {
-        const prompt = comp.type === "Capacitor" ? "Type New Starting Voltage" : "Type New Starting Current";
-        askNumber(prompt, START_UNITS[comp.type], (start) => {
-          comp.startingValue = start;
-          this.invalidateResults();
-        }, null, String(comp.startingValue));
-      }
-    }, null, String(comp.value));
+    });
     return true;
   }
 
@@ -562,7 +574,12 @@ class Circuit {
 
   // node under the mouse that Delete would remove (highlighted)
   hoverNode() {
-    return this.isIdle() && !results.contains(mouseX, mouseY) ? this.nodeAtMouse() || null : null;
+    return this.isIdle() && !this.overUi() ? this.nodeAtMouse() || null : null;
+  }
+
+  // mouse over the side column or the results panel
+  overUi() {
+    return mouseX < SIDEBAR_W || results.contains(mouseX, mouseY);
   }
 
   // remove the last corner of the wire being drawn; with none left the wire is cancelled
@@ -691,10 +708,6 @@ class Circuit {
     // simulation values on the parts and nets
     results.drawOverlay();
     pop();
-
-    // buttons
-    for (const b of this.buttons) b.drawButton();
-    for (const b of this.toggleButtons) b.drawButton();
   }
 
 }
@@ -734,43 +747,6 @@ class CircuitNode {
   label(index) {
     this.labelIndex = index;
     this.labelText = String.fromCharCode(65 + index);
-  }
-}
-
-//----------------------------------------------------------------------------------------------------
-// a button that can be used to trigger events
-
-class Button {
-  constructor(label, action) {
-    this.label = label;
-    this.action = action;
-    this.btnColor = 150;
-  }
-
-  // x, y is the center of the button
-  setRect(x, y, w, h) {
-    this.x = x - w / 2;
-    this.y = y - h / 2;
-    this.w = w;
-    this.h = h;
-  }
-
-  contains(mx, my) {
-    return mx > this.x && mx < this.x + this.w && my > this.y && my < this.y + this.h;
-  }
-
-  drawButton() {
-    const pressed = mouseIsPressed && mouseButton === LEFT && this.contains(mouseX, mouseY);
-    fill(pressed ? this.btnColor - 50 : this.btnColor); // darken when pressed
-    stroke(0);
-    strokeWeight(2);
-    rect(this.x, this.y, this.w, this.h, 10); // rounded corners
-
-    noStroke();
-    fill(0);
-    textAlign(CENTER, CENTER);
-    textSize(16);
-    text(this.label, this.x + this.w / 2, this.y + this.h / 2);
   }
 }
 
