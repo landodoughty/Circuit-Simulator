@@ -38,11 +38,22 @@ Changing the circuit clears the previous simulation results, so press 'S' again 
 * The Reset button (under the Show/Hide buttons) clears the whole circuit and resets the view. It asks first, with Cancel selected, so pressing Enter or Escape keeps your circuit; click "Yes, clear" or press 1 to clear it.
 
 **Simulating the circuit**
-To simulate the circuit, press 'S'. If your circuit is purely resistive(contains only DC sources and resistors), the circuit will immediately simulate, and by hovering your cursor over any resistor or source, you can determine its voltage, current, and power. If your circuit contains time based components(capacitors, inductors, or non-DC sources), a pop up will appear asking you to input how long yo simulate for. Once you have filled this in, it will ask for the time increment of the simulation. Do not worry too much about getting these values perfect on the first try, as you can always re-simulate by pressing 'S'. Generally, starting out with a time increment of 0.001 is a good idea, but keep in mind there is a limit to how many datapoints the simulation will collect so if you try to have very small increments over a long simulation period it will likely cut short. Once again, hovering over a component will show its values, this time in graph form.
+To simulate the circuit, press 'S'. If your circuit only has DC sources and resistors, it is solved straight away. If it has capacitors, inductors, or non-DC sources, it asks how long to simulate for and then the time increment. The boxes start with the values you used last time, so re-simulating after a change is just S, Enter, Enter. A time increment well below the fastest thing in the circuit works well (for example 1/100 of a wave's period, or of R×C). There is a limit to how many data points are kept, so very small increments over a long simulation will be cut short and a message will say where it stopped.
 
-**Getting Specific Values from Time based Circuit**
-When hovering over a component in a time based circuit a graph will appear, showing voltage and current over time. However, if you want a more precise method of determining a specific value, you can use the following tools:
-* Get the values at a time by pressing 't' - input the time you want and the voltage, current, and power will appear at the bottom left.
-* Get the values at a voltage by pressing 'v' - input the voltage you want and the time, current, and power will appear at the bottom left.
-* Get the values at a current by pressing 'c' - input the current you want and the time, voltage, and power will appear at the bottom left.
-Keep in mind that the second two of these will return the first time the voltage is seen so in an oscilating circuit you will not get multiple values.
+**Reading the results**
+After simulating, the results are shown in three places:
+* **On the circuit.** Every part gets a name (V1, R1, C1, L1...) and a tag with its voltage and current, with an arrow showing which way the current flows. Every node gets a tag with its voltage relative to ground (node A, the - side of the first source). Wires are colored by voltage: gray at 0 V, red for positive, blue for negative.
+* **Hover card.** Hovering over a part shows its voltage, current and power. For a source the power is what it delivers; for everything else it is what the part absorbs. In a time based circuit the card also shows the minimum, maximum and RMS of the voltage and current over the whole simulation.
+* **Results panel** at the bottom of the screen. Hide folds it down to its header, X closes it, and the Show/Hide Results button brings back the panel and the tags on the circuit.
+  * DC circuits: a table of every part's voltage, current and power, a power balance (what the sources deliver against what the parts absorb), and a list of node voltages. Hovering over a row highlights that part on the circuit.
+  * Time based circuits: a list of parts and a scope with two plots, voltage on top and current below. Tick a part in the list to plot it in its own color (capacitors and inductors start ticked); hovering over any part, on the circuit or in the list, adds it to the plots as a gray line until you move away. The vertical line is the **time cursor**. Everything on the circuit, in the list and in the hover card shows the values at the cursor time, so moving the cursor animates the whole circuit. The cursor starts at the end of the simulation.
+
+Time cursor controls (time based circuits):
+* Click or drag in the plots to move the cursor.
+* Space plays through the visible time span (in about 6 seconds), and pressing it again pauses.
+* Left/Right arrows step the cursor in small steps and Up/Down in bigger ones (Shift+Left/Right also takes big steps in the browser). Home and End jump to the start and end of the visible span.
+* 'T' moves the cursor to a time you type in.
+* 'V' and 'C' find when a part's voltage or current reaches a value you type in, and move the cursor there. They search forward from the cursor, so pressing 'V' and Enter again finds the next time the value is reached (useful for waves). The part searched is the one under the mouse, or else the last one you ticked.
+* Scrolling over the plots zooms the time axis around the mouse. 'F' or the Fit button shows the whole simulation again.
+
+Signs in the panel and plots: for resistors, capacitors and inductors, voltage is measured from the part's first node to its second, and positive current flows through the part from its first node to its second. For sources, voltage is the + side minus the - side, and positive current flows out of the + side. The tags on the circuit show sizes, and the arrow shows the direction.

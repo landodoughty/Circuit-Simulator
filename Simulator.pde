@@ -224,7 +224,7 @@ class Simulator {
               println(n1);
               println(n2);
             }
-            double g = round((float)(e.value / dt));
+            double g = e.value / dt;//companion conductance C/dt (was rounded to a whole number, which dropped small capacitors)
             float volt  = 0;
             if (n1>=0) volt += prev[n1];
             if (n2>=0) volt -= prev[n2];

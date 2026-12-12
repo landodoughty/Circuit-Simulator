@@ -3,10 +3,11 @@
 Circuit c;
 boolean escapePressed = false;
 boolean dragging = false;
-Chart chart1;
 Simulator sim;
 boolean simulate = false;
 boolean simInput = false;
+String lastMaxTime = "";//last simulation length and time increment, typed into the boxes next time
+String lastDt = "";
 boolean pressConsumed = false;//true while the current mouse press was used to pick up/drop something
 
 PopupInputBox input = new PopupInputBox(1000/2, 35, 300, 60, "How long should the simulation run", "s");
@@ -61,6 +62,7 @@ void resetView() {
 void mouseWheel(MouseEvent event) {
   if (anyPopupActive()) return;
   float count = event.getCount();
+  if (results.handleWheel(mouseX, mouseY, count)) return;
   if (count < 0) zoomAt(mouseX, mouseY, 1.1);
   if (count > 0) zoomAt(mouseX, mouseY, 1 / 1.1);
 }
@@ -71,9 +73,14 @@ void draw() {
   //update simulation(only runs when correct button is hit)
   simulate();
 
-  //update and show circuit
+  //update and show circuit (results first: its box gets escape before the circuit does)
+  results.update();
   c.update();
   c.showCircuit();
+  results.drawPanel();
+  results.drawCard();
+  results.drawBox();
+  drawStatus();
   //show input box for length of simulation so that it is on top of the circuit.
   if (input.isActive) {
     input.show();
@@ -120,10 +127,10 @@ void simulate() {
             return;
           }
           simInput = true;
-          input2.popUp();
+          input2.popUp(lastDt);
           return;
         } else {
-          input.popUp();
+          input.popUp(lastMaxTime);
           return;
         }
         
@@ -135,7 +142,7 @@ void simulate() {
             return;
           }
         } else {
-          input2.popUp();
+          input2.popUp(lastDt);
           return;
         }
       }
@@ -145,9 +152,14 @@ void simulate() {
     simulate = false;
     key = ' ';
     //simulate
-    double[] results = sim.solve(input.getValue(), input2.getValue());
-    if (results.length==0) {
+    double[] solution = sim.solve(input.getValue(), input2.getValue());
+    if (solution.length==0) {
+      setStatus("Unable to simulate circuit");
       return;
+    }
+    if (!sim.staticCircuit) {
+      lastMaxTime = input.inputText;
+      lastDt = input2.inputText;
     }
     
     if (sim.staticCircuit) {
@@ -160,20 +172,22 @@ void simulate() {
           int node1 = comp.node1.label - 'B';
           int node2 = comp.node2.label - 'B';
           if (node1>=0) {
-            comp.voltage+=results[node1];
+            comp.voltage+=solution[node1];
           }
           if (node2>=0) {
-            comp.voltage-=results[node2];
+            comp.voltage-=solution[node2];
           }
           if (comp.type=="Source") {
             //source currents are already calculated in the simulation results
-            comp.current = (float) results[comp.id+sim.g.size-1];
+            comp.current = (float) solution[comp.id+sim.g.size-1];
           } else {
             comp.current = comp.voltage/comp.value;
           }
           comp.simulated = true;
         }
       }
+      results.build(sim, c, solution);
+      results.hidden = false;
     } else {
       //if time based circuit
       for (Component comp : c.components) {
@@ -231,16 +245,20 @@ void simulate() {
           //set values for component
           comp.simulatedTransient = true;
           comp.simulated = false;
-          comp.chart = new Chart(width-600, height-300, 600, 300);
-          comp.chart.setArrays(comp.currents, comp.times, "Current Vs Time");
-          comp.chart.setArrays(comp.voltages, comp.times, "Voltage Vs Time");
         }
       }
+      results.build(sim, c, null);
+      results.hidden = false;
     }
   }
 }
 
 void mousePressed() {
+  //clicks on the results panel stay there
+  if (!anyPopupActive() && results.handleMousePressed(mouseX, mouseY)) {
+    pressConsumed = true;
+    return;
+  }
   if (mouseButton == CENTER) {
     dragging = true;
     return;
@@ -251,7 +269,12 @@ void mousePressed() {
   }
 }
 
+void mouseDragged() {
+  results.handleMouseDragged(mouseX);
+}
+
 void mouseReleased() {
+  results.handleMouseReleased();
   if (mouseButton == CENTER) {
     dragging = false;
     accumX = round(offsetX/10)*10;
@@ -276,6 +299,8 @@ void keyPressed() {
     //println(escapePressed);
   } else if (anyPopupActive()) {
     //typing goes to the input box
+  } else if (results.handleKey(key, keyCode)) {
+    //time cursor keys (Space, arrows, Home/End, T, V, C, F) when there are time based results
   } else if (key == '+' || key == '=') {
     zoomAt(width / 2, height / 2, 1.25);
   } else if (key == '-' || key == '_') {
@@ -285,6 +310,7 @@ void keyPressed() {
   } else if (key == 's') {
     Converter conv = new Converter(c);//converts to graph and combines nodes
     sim = new Simulator(conv.convert());
+    simNets = conv.connections;
     simulate = true;//this tells the simulate function to actually run
     delay(100);
   } else if ((key == 'r' || key == 'R') && c.movingComp != null) {
@@ -305,9 +331,6 @@ boolean anyPopupActive() {
   if (simulate || input.isActive || input2.isActive) return true;
   if (c.input.isActive || c.input2.isActive || c.editBox.isActive || c.editBox2.isActive) return true;
   if (c.sourceDialogActive() || c.resetChoice.isActive) return true;
-  for (Component comp : c.components) {
-    if (comp.fvat.isActive || comp.ftav.isActive || comp.ftac.isActive) return true;
-    if (comp.findValueAtTime || comp.findTimeAtVoltage || comp.findTimeAtCurrent) return true;
-  }
+  if (results.box.isActive) return true;
   return false;
 }

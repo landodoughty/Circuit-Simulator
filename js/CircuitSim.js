@@ -3,6 +3,9 @@
 let circuit;
 let sim = null;
 let dragging = false;
+let results; // results of the last simulation (Results.js)
+let lastMaxTime = "";
+let lastDt = "";
 
 // panning offset (screen pixels) and zoom of the circuit: screen = circuit * zoom + accum
 let accumX = 0;
@@ -35,7 +38,7 @@ let statusTime = 0;
 
 const HELP_TEXT = [
   "S: simulate · R: rotate · Esc: cancel · Enter: end wire · Right-click: add node · Middle-drag: pan",
-  "Click/drag part or wire: move · Hover + E: edit · Hover + Delete: delete part/wire/node · Backspace while drawing: undo corner · Hover + T/V/C: find values",
+  "Click/drag part or wire: move · Hover + E: edit · Hover + Delete: delete part/wire/node · Backspace while drawing: undo corner",
   "Scroll or +/-: zoom · 0: reset zoom and pan",
 ];
 
@@ -51,6 +54,7 @@ function setup() {
   cnv.elt.addEventListener("mousedown", (e) => {
     if (e.button === 1) e.preventDefault();
   });
+  results = new Results();
   circuit = new Circuit();
 }
 
@@ -64,8 +68,10 @@ function draw() {
 
   // update and show circuit
   circuit.update();
+  results.update();
   circuit.showCircuit();
-  circuit.showHoverInfo();
+  results.drawPanel();
+  results.drawCard();
 
   // input box goes on top of everything
   if (activePopup) {
@@ -101,12 +107,18 @@ function draw() {
 function startSimulation() {
   const conv = new Converter(circuit);
   sim = new Simulator(conv.convert());
+  sim.nets = conv.connections;
   if (sim.staticCircuit) {
     runSimulation(NaN, NaN);
   } else {
+    // the boxes start with the last values used, so re-simulating is just Enter, Enter
     askNumber("How long should the simulation run", "s", (maxTime) => {
-      askNumber("How long should the time increment be", "s", (dt) => runSimulation(maxTime, dt));
-    });
+      lastMaxTime = String(maxTime);
+      askNumber("How long should the time increment be", "s", (dt) => {
+        lastDt = String(dt);
+        runSimulation(maxTime, dt);
+      }, undefined, lastDt);
+    }, undefined, lastMaxTime);
   }
 }
 
@@ -116,8 +128,8 @@ function runSimulation(maxTime, dt) {
     return;
   }
 
-  const results = sim.solve(maxTime, dt);
-  if (!results || results.length === 0) {
+  const solution = sim.solve(maxTime, dt);
+  if (!solution || solution.length === 0) {
     setStatus("Unable to simulate circuit");
     return;
   }
@@ -132,13 +144,15 @@ function runSimulation(maxTime, dt) {
       const node1 = comp.node1.labelIndex - 1;
       const node2 = comp.node2.labelIndex - 1;
       let voltage = 0;
-      if (node1 >= 0) voltage += results[node1];
-      if (node2 >= 0) voltage -= results[node2];
+      if (node1 >= 0) voltage += solution[node1];
+      if (node2 >= 0) voltage -= solution[node2];
       comp.voltage = voltage;
       // source currents are unknowns in the simulation itself
-      comp.current = comp.type === "Source" ? results[g.size + comp.id - 1] : voltage / comp.value;
+      comp.current = comp.type === "Source" ? solution[g.size + comp.id - 1] : voltage / comp.value;
       comp.simulated = true;
     }
+    results.build(sim, circuit, solution);
+    results.hidden = false;
     setStatus("");
     return;
   }
@@ -186,11 +200,9 @@ function runSimulation(maxTime, dt) {
     comp.times = times;
     comp.simulatedTransient = true;
     comp.simulated = false;
-    comp.valFound = false;
-    comp.chart = new Chart(600, 300);
-    comp.chart.setArrays(currents, times, "Current Vs Time");
-    comp.chart.setArrays(voltages, times, "Voltage Vs Time");
   }
+  results.build(sim, circuit);
+  results.hidden = false;
 
   if (sim.hitLimit) {
     setStatus(`Data point limit reached: simulation stopped at ${formatValue(sim.timeList[N - 1], 3)}s`);
@@ -204,6 +216,8 @@ function mousePressed() {
     if (activePopup.handleClick && mouseButton === LEFT) activePopup.handleClick(mouseX, mouseY);
     return;
   }
+  // clicks on the results panel stay there
+  if (results.handleMousePressed(mouseX, mouseY)) return false;
   if (mouseButton === CENTER) {
     dragging = true;
     return false;
@@ -211,7 +225,12 @@ function mousePressed() {
   circuit.handleMousePressed();
 }
 
+function mouseDragged() {
+  if (results.handleMouseDragged(mouseX)) return false;
+}
+
 function mouseReleased() {
+  if (results.handleMouseReleased()) return;
   if (mouseButton === LEFT) circuit.handleMouseReleased();
   if (mouseButton === CENTER && dragging) {
     // lock to whole pixels when released
@@ -226,6 +245,7 @@ function mouseReleased() {
 // mouse wheel zooms around the mouse
 function mouseWheel(event) {
   if (activePopup) return;
+  if (results.handleWheel(mouseX, mouseY, event.delta)) return false;
   zoomAt(mouseX, mouseY, event.delta > 0 ? 1 / 1.1 : 1.1);
   return false;
 }
@@ -244,6 +264,9 @@ function keyPressed() {
     return false;
   }
   if (keyIsDown(CONTROL) || keyIsDown(91) || keyIsDown(93)) return; // leave browser shortcuts alone
+
+  // time cursor keys (Space, arrows, T, V, C, F) when there are time based results
+  if (results.handleKey(key, keyCode)) return false;
 
   if (keyCode === DELETE || keyCode === BACKSPACE) {
     return circuit.deleteHovered() ? false : undefined;
@@ -273,18 +296,6 @@ function keyPressed() {
   }
   if (k === "r") {
     circuit.rotatePlacing();
-    return false;
-  }
-  if (k === "t" || k === "v" || k === "c") {
-    const comp = circuit.hoveredComponent(true);
-    if (!comp) return;
-    if (k === "t") {
-      askNumber("What time would you like the values of?", "s", (v) => comp.findValueAtTime(v));
-    } else if (k === "v") {
-      askNumber("What voltage would you like the time of?", "V", (v) => comp.findTimeAtVoltage(v));
-    } else {
-      askNumber("What current would you like the time of?", "A", (v) => comp.findTimeAtCurrent(v));
-    }
     return false;
   }
 }

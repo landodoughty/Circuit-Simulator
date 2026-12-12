@@ -13,6 +13,7 @@ Button showGridButton;
 Button showJunctionButton;
 Button showLabelButton;
 Button showCrosshairButton;
+Button showResultsButton;
 Button resetButton;
 color highlightColor = 0xff1F6FD1;//color of a component/wire the mouse would pick up
 
@@ -61,7 +62,8 @@ class Circuit {
     showJunctionButton = new Button(width-65, 105, 120, 60, color(150, 150, 150), "Show/Hide Nodes");
     showLabelButton = new Button(width-65, 175, 120, 60, color(150, 150, 150), "Show/Hide Labels");
     showCrosshairButton = new Button(width-65, 245, 120, 60, color(150, 150, 150), "Show/Hide Crosshair");
-    resetButton = new Button(width-65, 315, 120, 60, color(150, 150, 150), "Reset");
+    showResultsButton = new Button(width-65, 315, 120, 60, color(150, 150, 150), "Show/Hide Results");
+    resetButton = new Button(width-65, 385, 120, 60, color(150, 150, 150), "Reset");
 
 
     //setup of all the buttons for the circuit
@@ -109,6 +111,7 @@ class Circuit {
     sourceTarget = null;
     sim = null;
     simulate = false;
+    results.clear();
     resetView();
   }
 
@@ -333,6 +336,14 @@ class Circuit {
       return;
     }
 
+    //see above
+    showResultsButton.update();
+    if (showResultsButton.isPressed) {
+      results.hidden = !results.hidden;
+      delay(100);
+      return;
+    }
+
     //clear the whole circuit (asks first, Cancel is highlighted)
     resetButton.update();
     if (resetButton.isPressed) {
@@ -497,6 +508,8 @@ class Circuit {
 
   //main function for adding a new node
   CircuitNode addNode(int X, int Y) {
+    //the circuit is changing, so old results no longer apply
+    if (results.active()) invalidateResults();
 
     //new circuit node(junction)
     int gridX = round((X) / (float) gridSize) * gridSize;
@@ -558,7 +571,7 @@ class Circuit {
       if (curve == hoverWire || curve == dragCurve) {
         stroke(highlightColor);
       } else {
-        stroke(50);
+        stroke(results.wireColor(curve, 50));//colored by voltage while results are shown
       }
       curve.drawCurve();
     }
@@ -566,7 +579,7 @@ class Circuit {
 
     //draw components
     for (Component comp : components) {
-      if (comp == hoverComp || comp == movingComp) {
+      if (comp == hoverComp || comp == movingComp || results.highlights(comp)) {
         stroke(highlightColor);
       } else {
         stroke(0);
@@ -590,14 +603,10 @@ class Circuit {
         }
       }
     }
-    popMatrix();
 
-    //values of the component under the mouse, and the find value/time popups, are drawn unzoomed
-    for (int i = 0; i < components.size(); i++) {
-      Component comp = components.get(i);
-      comp.drawInfo();
-      comp.findValues();
-    }
+    //simulation values on the parts and nets
+    results.drawOverlay();
+    popMatrix();
     if (zoom != 1) {
       fill(0);
       textSize(14);
@@ -614,6 +623,7 @@ class Circuit {
     showJunctionButton.drawButton();
     showLabelButton.drawButton();
     showCrosshairButton.drawButton();
+    showResultsButton.drawButton();
     resetButton.drawButton();
 
     //draw input box
@@ -685,18 +695,18 @@ class Circuit {
     for (Button b : buttons) {
       if (b.over()) return true;
     }
-    return showGridButton.over() || showJunctionButton.over() || showLabelButton.over() || showCrosshairButton.over() || resetButton.over();
+    return showGridButton.over() || showJunctionButton.over() || showLabelButton.over() || showCrosshairButton.over() || showResultsButton.over() || resetButton.over();
   }
 
   //component a click would pick up right now (clicking a node still starts a wire)
   Component hoverComponent() {
-    if (!isIdle() || overAnyButton() || nodeAtMouse() != null) return null;
+    if (!isIdle() || overAnyButton() || results.contains(mouseX, mouseY) || nodeAtMouse() != null) return null;
     return componentAtMouse();
   }
 
   //wire a click would pick up right now
   Curve hoverCurve() {
-    if (!isIdle() || overAnyButton() || nodeAtMouse() != null || componentAtMouse() != null) return null;
+    if (!isIdle() || overAnyButton() || results.contains(mouseX, mouseY) || nodeAtMouse() != null || componentAtMouse() != null) return null;
     return curveAtMouse();
   }
 
@@ -918,7 +928,7 @@ class Circuit {
 
   //node under the mouse that Delete would remove
   CircuitNode hoverNode() {
-    if (!isIdle() || overAnyButton()) return null;
+    if (!isIdle() || overAnyButton() || results.contains(mouseX, mouseY)) return null;
     return nodeAtMouse();
   }
 
@@ -982,8 +992,8 @@ class Circuit {
     for (Component comp : components) {
       comp.simulated = false;
       comp.simulatedTransient = false;
-      comp.valFound = false;
     }
+    results.clear();
   }
 }
 
@@ -1079,6 +1089,7 @@ class CircuitNode {
   int numConnections = 1;
   boolean permanent = false;//if placed manually using right click then it is permanent(doesnt get removed by escape or enter)
   boolean explored;//used for convert
+  int netIndex = -1;//net set by the converter (0 = ground), used to color wires by voltage
 
   CircuitNode(int x, int y, String netName) {
     this.x = x;
@@ -1092,7 +1103,7 @@ class CircuitNode {
     }
     circle(x+accumX, y+accumY, 10);
     noFill();
-    if(labelNode){
+    if(labelNode && !results.showing()){//with results showing the net tags show the letters
        text(label,x-10+accumX,y-10+accumY);
     }
   }
@@ -1106,7 +1117,7 @@ class CircuitNode {
     circle(x+accumX, y+accumY, 14);
     noFill();
     stroke(0);
-    if(labelNode){
+    if(labelNode && !results.showing()){
        fill(0);
        text(label,x-10+accumX,y-10+accumY);
        noFill();
@@ -1274,17 +1285,6 @@ class Component {
   boolean simulatedTransient = false;
   boolean beingPlaced = true;
   int id;
-  boolean findValueAtTime = false;
-  boolean findTimeAtVoltage = false;
-  boolean findTimeAtCurrent = false;
-  PopupInputBox fvat = new PopupInputBox(1000/2, 35, 300, 60, "What time would you like the values of?", "");
-  PopupInputBox ftav = new PopupInputBox(1000/2, 35, 300, 60, "What voltage would you like the time of?", "");
-  PopupInputBox ftac = new PopupInputBox(1000/2, 35, 300, 60, "What current would you like the time of?", "");
-
-  float time;
-  boolean valFound = false;
-
-  Chart chart;
 
   CircuitNode node1;
   CircuitNode node2;
@@ -1356,122 +1356,6 @@ class Component {
       }
     }
     return nf(val, 1, decimals);
-  }
-
-  void findValues(){
-    
-    //find the value ar a set time
-    if (findValueAtTime) {
-      if (fvat.isActive) {
-        if (key==ESC) {
-          fvat.isActive=false;
-          findValueAtTime=false;
-          return;
-        }
-        fvat.show();
-        fvat.update();
-        if (!fvat.isActive) {
-          //if time has been inputed
-          fvat.isActive=false;
-          println("FVAT");
-          findValueAtTime=false;
-          float val = times.get(0);
-          boolean start = val<fvat.getValue();
-          int i = 0;
-          //go through until value is found
-          while (i<times.size()&&start==(times.get(i)<fvat.getValue())) {
-            i++;
-          }
-          if (i<times.size()) {
-            voltage = voltages.get(i);
-            current = currents.get(i);
-            time = fvat.getValue();
-            //println("Voltage at time "+fvat.getValue()+":"+voltages.get(i));
-            //println("Current at time "+fvat.getValue()+":"+currents.get(i));
-            valFound=true;
-          }
-        }
-        return;
-      } else {
-        fvat.popUp();
-        return;
-      }
-    }
-    //find the time at a voltage
-    if (findTimeAtVoltage) {
-      if (ftav.isActive) {
-        if (key==ESC) {
-          ftav.isActive=false;
-          findTimeAtVoltage=false;
-
-          return;
-        }
-        ftav.update();
-        ftav.show();
-        if (!ftav.isActive) {
-          //if voltage is inputed
-          ftav.isActive=false;
-          println("FTAV");
-          findTimeAtVoltage=false;
-          float val = voltages.get(0);
-          boolean start = abs(val)<ftav.getValue();
-          int i = 0;
-          //loop through until voltage is found
-          while (i<voltages.size()&&start==(abs(voltages.get(i))<ftav.getValue())) {
-            i++;
-          }
-          if (i<voltages.size()) {
-            voltage = ftav.getValue();
-            current = currents.get(i);
-            time = times.get(i);
-            valFound = true;
-          } else {
-            println(i);
-          }
-        }
-        return;
-      } else {
-        ftav.popUp();
-        return;
-      }
-    }
-
-    //find time at current
-    if (findTimeAtCurrent) {
-      if (ftac.isActive) {
-        if (key==ESC) {
-          ftac.isActive=false;
-          findTimeAtCurrent=false;
-
-          return;
-        }
-        ftac.update();
-        ftac.show();
-        if (!ftac.isActive) {
-          //if current has been inputted
-          ftac.isActive=false;
-          println("FTAC");
-          findTimeAtCurrent=false;
-          float val = currents.get(5);
-          boolean start = val<ftac.getValue();
-          int i = 5;
-          //loop through until current is fine
-          while (i<currents.size()&&start==(currents.get(i)<ftac.getValue())) {
-            i++;
-          }
-          if (i<currents.size()) {
-            current = ftac.getValue();
-            voltage = voltages.get(i);
-            time = times.get(i);
-            valFound = true;
-          }
-        }
-        return;
-      } else {
-        ftac.popUp();
-        return;
-      }
-    }
   }
 
   //small picture of the source's wave, drawn inside its circle
@@ -1633,45 +1517,6 @@ class Component {
       drawRotatedLine(x+50, y, x+30, y, rotation, x, y);
       for (int i = -30; i<30; i+=15) {
         drawRotatedArc(x-i-7.5, y, 15, 30, 0, 180, rotation, x, y);
-      }
-    }
-  }
-
-  //simulated values (and the chart) of the component under the mouse, drawn in the corner of the screen
-  void drawInfo() {
-    if (simulated) {
-      //if hovering over component show data
-      if (isHovered()) {
-        textSize(16);
-        textAlign(RIGHT, CENTER);
-        text(formatValue(abs(voltage), 3)+"V", 80, height - 60);
-        text(formatValue(abs(current), 3)+"A", 80, height - 40);
-        text(formatValue(abs(voltage*current), 2)+"W", 80, height - 20);
-      }
-    } else if (simulatedTransient) {
-      //if hovering over component show data
-      if (isHovered()) {
-
-        if (valFound) {
-          textSize(16);
-          textAlign(RIGHT, CENTER);
-          text(formatValue(abs(voltage), 2)+"V", 80, height - 60);
-          text(formatValue(abs(current), 2)+"A", 80, height - 40);
-          text(formatValue(abs(voltage*current), 2)+"W", 80, height - 20);
-          text(formatValue(abs(time), 2)+"s", 80, height - 80);
-        }
-        chart.display();
-
-        //check for if the user wants to find a value or time
-        if (key == 't') {
-          findValueAtTime = true;
-        }
-        if (key == 'v') {
-          findTimeAtVoltage = true;
-        }
-        if (key == 'c') {
-          findTimeAtCurrent = true;
-        }
       }
     }
   }

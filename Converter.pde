@@ -44,6 +44,11 @@ class Converter {
 
     fix();
 
+    //every node (not just the ones at parts) remembers its net, used to color wires by voltage
+    for (int j = 0; j < connections.size(); j++) {
+      for (CircuitNode n : connections.get(j)) n.netIndex = j;
+    }
+
     for (Component comp : c.components) {
       char node1 = ' ';
       char node2 = ' ';

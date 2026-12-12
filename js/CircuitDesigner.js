@@ -127,6 +127,7 @@ class Circuit {
       new Button("Show/Hide Nodes", () => (showJunction = !showJunction)),
       new Button("Show/Hide Labels", () => (showLabel = !showLabel)),
       new Button("Show/Hide Crosshair", () => (showCrosshair = !showCrosshair)),
+      new Button("Show/Hide Results", () => (results.hidden = !results.hidden)),
       new Button("Reset", () => this.confirmReset()),
     ];
     this.layout();
@@ -155,6 +156,7 @@ class Circuit {
     this.moveState = null;
     this.segDrag = null;
     sim = null;
+    results.clear();
     resetView();
   }
 
@@ -362,7 +364,7 @@ class Circuit {
 
   // what a click would pick up right now (for highlighting)
   hoverTarget() {
-    if (!this.isIdle() || this.nodeAtMouse()) return null;
+    if (!this.isIdle() || this.nodeAtMouse() || results.contains(mouseX, mouseY)) return null;
     const comp = this.componentAtMouse();
     if (comp) return comp;
     const wire = this.wireAtMouse();
@@ -560,7 +562,7 @@ class Circuit {
 
   // node under the mouse that Delete would remove (highlighted)
   hoverNode() {
-    return this.isIdle() ? this.nodeAtMouse() || null : null;
+    return this.isIdle() && !results.contains(mouseX, mouseY) ? this.nodeAtMouse() || null : null;
   }
 
   // remove the last corner of the wire being drawn; with none left the wire is cancelled
@@ -614,22 +616,14 @@ class Circuit {
     for (const comp of this.components) {
       comp.simulated = false;
       comp.simulatedTransient = false;
-      comp.valFound = false;
     }
-  }
-
-  // the simulated component under the mouse, if any
-  hoveredComponent(transientOnly) {
-    for (const comp of this.components) {
-      if ((comp.simulatedTransient || (!transientOnly && comp.simulated)) && comp.isHovered()) {
-        return comp;
-      }
-    }
-    return null;
+    results.clear();
   }
 
   // main function for adding a new node (or reusing the one already at that spot)
   addNode(X, Y) {
+    // the circuit is changing, so old results no longer apply
+    if (results && results.active) this.invalidateResults();
     const gridX = snap(X);
     const gridY = snap(Y);
     const k = nodeKey(gridX, gridY);
@@ -676,13 +670,15 @@ class Circuit {
 
     // connections
     for (const curve of this.curves) {
-      stroke(curve === hover || curve === movingCurve ? HIGHLIGHT : 50);
+      // wires are colored by voltage while results are shown
+      stroke(curve === hover || curve === movingCurve ? HIGHLIGHT : results.wireColor(curve) || 50);
       curve.drawCurve();
     }
 
     // components
+    const resultItem = results.showing ? results.itemUnderMouse() : null;
     for (const comp of this.components) {
-      comp.drawComponent(comp === hover || comp === movingComp);
+      comp.drawComponent(comp === hover || comp === movingComp || (resultItem && resultItem.comp === comp));
       if (showLabel) comp.drawValue();
     }
 
@@ -691,6 +687,9 @@ class Circuit {
       const hoverNode = this.hoverNode();
       for (const n of this.nodes.values()) n.drawNode(n === hoverNode);
     }
+
+    // simulation values on the parts and nets
+    results.drawOverlay();
     pop();
 
     // buttons
@@ -698,10 +697,6 @@ class Circuit {
     for (const b of this.toggleButtons) b.drawButton();
   }
 
-  // values / chart of the component under the mouse
-  showHoverInfo() {
-    for (const comp of this.components) comp.drawInfo();
-  }
 }
 
 //----------------------------------------------------------------------------------------------------
@@ -713,6 +708,7 @@ class CircuitNode {
     this.y = y;
     this.labelText = "";
     this.labelIndex = -1; // net index set by the Converter (0 = A = ground)
+    this.netIndex = -1; // same, but set for every node (also ones only joined to wires)
     this.numConnections = 1;
     this.permanent = false; // placed manually using right click (not removed by escape or enter)
     this.explored = false; // used by the Converter
@@ -724,7 +720,8 @@ class CircuitNode {
     if (this.numConnections >= 2) fill(highlight ? HIGHLIGHT : 0);
     else noFill();
     circle(this.x, this.y, highlight ? 14 : 10);
-    if (this.labelText) {
+    // with results showing, the net tags show the letters instead
+    if (this.labelText && !results.showing) {
       noStroke();
       fill(0);
       textSize(16);
@@ -866,9 +863,7 @@ class Component {
     this.voltages = null;
     this.currents = null;
     this.times = null;
-    this.chart = null;
-    this.time = 0;
-    this.valFound = false;
+    this.designator = ""; // R1, C2, V1... given when simulated
   }
 
   // move to the grid point under the mouse (only while being placed)
@@ -900,57 +895,6 @@ class Component {
     const dy = Math.abs(worldMouseY() - this.y);
     if (this.rotation % 180 === 0) return dx < 40 && dy < 25;
     return dx < 25 && dy < 40;
-  }
-
-  // ----- finding values in a time-based simulation -----
-
-  // values at a given time
-  findValueAtTime(T) {
-    const times = this.times;
-    const start = times[0] < T;
-    let i = 0;
-    while (i < times.length && start === times[i] < T) i++;
-    if (i < times.length) {
-      this.voltage = this.voltages[i];
-      this.current = this.currents[i];
-      this.time = T;
-      this.valFound = true;
-    } else {
-      setStatus("That time is not in the simulation");
-    }
-  }
-
-  // first time a voltage is reached
-  findTimeAtVoltage(V) {
-    const voltages = this.voltages;
-    const start = Math.abs(voltages[0]) < V;
-    let i = 0;
-    while (i < voltages.length && start === Math.abs(voltages[i]) < V) i++;
-    if (i < voltages.length) {
-      this.voltage = V;
-      this.current = this.currents[i];
-      this.time = this.times[i];
-      this.valFound = true;
-    } else {
-      setStatus("That voltage is never reached");
-    }
-  }
-
-  // first time a current is reached (skips the first few points)
-  findTimeAtCurrent(I) {
-    const currents = this.currents;
-    const first = Math.min(5, currents.length - 1);
-    const start = currents[first] < I;
-    let i = first;
-    while (i < currents.length && start === currents[i] < I) i++;
-    if (i < currents.length) {
-      this.current = I;
-      this.voltage = this.voltages[i];
-      this.time = this.times[i];
-      this.valFound = true;
-    } else {
-      setStatus("That current is never reached");
-    }
   }
 
   // ----- drawing -----
@@ -1079,28 +1023,5 @@ class Component {
         break;
     }
     pop();
-  }
-
-  // show values (and chart for time-based results) while the mouse is over the component
-  drawInfo() {
-    if (!(this.simulated || this.simulatedTransient) || !this.isHovered()) return;
-    noStroke();
-    fill(0);
-    textSize(16);
-    textAlign(RIGHT, CENTER);
-    const x = 100;
-    if (this.simulated) {
-      text(formatValue(Math.abs(this.voltage), 3) + "V", x, height - 60);
-      text(formatValue(Math.abs(this.current), 3) + "A", x, height - 40);
-      text(formatValue(Math.abs(this.voltage * this.current), 2) + "W", x, height - 20);
-    } else {
-      if (this.valFound) {
-        text(formatValue(Math.abs(this.time), 2) + "s", x, height - 80);
-        text(formatValue(Math.abs(this.voltage), 2) + "V", x, height - 60);
-        text(formatValue(Math.abs(this.current), 2) + "A", x, height - 40);
-        text(formatValue(Math.abs(this.voltage * this.current), 2) + "W", x, height - 20);
-      }
-      this.chart.display();
-    }
   }
 }

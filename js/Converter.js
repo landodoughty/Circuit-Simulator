@@ -36,6 +36,9 @@ class Converter {
 
     this.fix();
 
+    // every node (not just the ones at parts) remembers its net, used to color wires by voltage
+    this.connections.forEach((net, i) => net.forEach((node) => (node.netIndex = i)));
+
     // map each node to the index of its net
     const netOf = new Map();
     this.connections.forEach((net, i) => net.forEach((node) => netOf.set(node, i)));
