@@ -13,6 +13,7 @@ Button showGridButton;
 Button showJunctionButton;
 Button showLabelButton;
 Button showCrosshairButton;
+color highlightColor = 0xff1F6FD1;//color of a component/wire the mouse would pick up
 
 
 class Circuit {
@@ -26,6 +27,25 @@ class Circuit {
   //current objects
   Curve currentCurve;
   String currentComponent;
+
+  //moving an existing component (wires attached to it follow along)
+  Component movingComp;
+  int moveOrigX, moveOrigY, moveOrigRot;
+  int moveOffX, moveOffY;
+  ArrayList<WireEnd> movingWires = new ArrayList<WireEnd>();
+
+  //moving one segment of an existing wire
+  Curve dragCurve;
+  int dragIndex;
+  boolean dragHorizontal;
+  ArrayList<PVector> dragSaved;
+
+  //where the mouse was when something was picked up, used to tell a drag from a click
+  int movePressX, movePressY;
+  boolean moveDidMove = false;
+
+  //editing the value of an existing component
+  Component editingComp;
 
 
 
@@ -58,6 +78,8 @@ class Circuit {
   //input box
   PopupInputBox input = new PopupInputBox(width/2, 35, 200, 60, "Type Component Value", "");
   PopupInputBox input2 = new PopupInputBox(width/2, 35, 200, 60, "Type Starting Voltage/Current", "");
+  PopupInputBox editBox = new PopupInputBox(width/2, 35, 300, 60, "Type New Component Value", "");
+  PopupInputBox editBox2 = new PopupInputBox(width/2, 35, 300, 60, "Type New Starting Voltage/Current", "");
   void update() {
 
     //if input box is active then only update that
@@ -82,6 +104,53 @@ class Circuit {
         return;
       }
       input2.update();
+      return;
+    }
+
+    //input boxes for changing the value of an existing component
+    if (editBox.isActive) {
+      if (escapePressed) {
+        escapePressed = false;
+        editBox.isActive = false;
+        editingComp = null;
+        return;
+      }
+      editBox.update();
+      if (!editBox.isActive) {
+        editingComp.value = editBox.getValue();
+        invalidateResults();
+        if (editingComp.type == "Capacitor" || editingComp.type == "Inductor") {
+          editBox2.popUp(str(editingComp.startingValue));
+        } else {
+          editingComp = null;
+        }
+      }
+      return;
+    }
+    if (editBox2.isActive) {
+      if (escapePressed) {
+        escapePressed = false;
+        editBox2.isActive = false;
+        editingComp = null;
+        return;
+      }
+      editBox2.update();
+      if (!editBox2.isActive) {
+        editingComp.startingValue = editBox2.getValue();
+        invalidateResults();
+        editingComp = null;
+      }
+      return;
+    }
+
+    //a component or wire being moved follows the mouse
+    if (movingComp != null || dragCurve != null) {
+      updateMove();
+      return;
+    }
+
+    //this mouse press was used to pick up or drop something, so ignore it until released
+    if (pressConsumed) {
       return;
     }
 
@@ -305,16 +374,30 @@ class Circuit {
 
     stroke(0);
 
+    //whatever the mouse would pick up, or is moving, is drawn highlighted
+    Component hoverComp = hoverComponent();
+    Curve hoverWire = hoverCurve();
+
     //draw connections
-    stroke(50);
     for (Curve curve : curves) {
+      if (curve == hoverWire || curve == dragCurve) {
+        stroke(highlightColor);
+      } else {
+        stroke(50);
+      }
       curve.drawCurve();
     }
     stroke(0);
 
     //draw components
     for (Component comp : components) {
+      if (comp == hoverComp || comp == movingComp) {
+        stroke(highlightColor);
+      } else {
+        stroke(0);
+      }
       comp.drawComponent();
+      stroke(0);
       if (showLabel) {
         comp.drawValue();
       }
@@ -343,7 +426,395 @@ class Circuit {
     if (input2.isActive) {
       input2.show();
     }
+    if (editBox.isActive) {
+      editBox.show();
+    }
+    if (editBox2.isActive) {
+      editBox2.show();
+    }
   }
+
+  //----- moving, editing and deleting existing components and wires -----
+
+  //true when nothing else is going on, so the mouse can pick things up
+  boolean isIdle() {
+    if (anyPopupActive()) return false;
+    if (movingComp != null || dragCurve != null) return false;
+    if (currentCurve != null && currentCurve.active) return false;
+    for (Component comp : components) {
+      if (comp.beingPlaced) return false;
+    }
+    return true;
+  }
+
+  int snapMouseX() {
+    return round((mouseX-accumX) / (float) gridSize) * gridSize;
+  }
+
+  int snapMouseY() {
+    return round((mouseY-accumY) / (float) gridSize) * gridSize;
+  }
+
+  //same key addNode uses for a grid position
+  int nodeKey(int gridX, int gridY) {
+    float k = gridX + gridY * pow(10, (round(log((float) width) / log(10.0)) ) ) * 10;
+    return (int) k;
+  }
+
+  CircuitNode nodeAtMouse() {
+    return nodes.get(nodeKey(snapMouseX(), snapMouseY()));
+  }
+
+  Component componentAtMouse() {
+    for (Component comp : components) {
+      if (!comp.beingPlaced && comp.isHovered()) return comp;
+    }
+    return null;
+  }
+
+  Curve curveAtMouse() {
+    for (Curve curve : curves) {
+      if (!curve.active && curve.segmentAt(mouseX-accumX, mouseY-accumY) >= 0) return curve;
+    }
+    return null;
+  }
+
+  boolean overAnyButton() {
+    for (Button b : buttons) {
+      if (b.over()) return true;
+    }
+    return showGridButton.over() || showJunctionButton.over() || showLabelButton.over() || showCrosshairButton.over();
+  }
+
+  //component a click would pick up right now (clicking a node still starts a wire)
+  Component hoverComponent() {
+    if (!isIdle() || overAnyButton() || nodeAtMouse() != null) return null;
+    return componentAtMouse();
+  }
+
+  //wire a click would pick up right now
+  Curve hoverCurve() {
+    if (!isIdle() || overAnyButton() || nodeAtMouse() != null || componentAtMouse() != null) return null;
+    return curveAtMouse();
+  }
+
+  //called when the mouse is pressed, returns true if the press picked up or dropped something
+  boolean handleMoveClick() {
+    if (movingComp != null) {
+      dropComponent();
+      return true;
+    }
+    if (dragCurve != null) {
+      dropSegment();
+      return true;
+    }
+    if (mouseButton != LEFT) return false;
+    Component comp = hoverComponent();
+    if (comp != null) {
+      pickUp(comp);
+      return true;
+    }
+    if (hoverCurve() != null) {
+      return grabSegment();
+    }
+    return false;
+  }
+
+  //called when the mouse is released: drop if it was dragged
+  void handleMoveRelease() {
+    if (!moveDidMove) return;
+    if (movingComp != null) {
+      dropComponent();
+    } else if (dragCurve != null) {
+      dropSegment();
+    }
+  }
+
+  //start moving a component, wires connected only to it will follow
+  void pickUp(Component comp) {
+    movingComp = comp;
+    moveOrigX = comp.x;
+    moveOrigY = comp.y;
+    moveOrigRot = comp.rotation;
+    movePressX = snapMouseX();
+    movePressY = snapMouseY();
+    moveOffX = comp.x - movePressX;
+    moveOffY = comp.y - movePressY;
+    moveDidMove = false;
+
+    movingWires.clear();
+    CircuitNode[] ends = {comp.node1, comp.node2};
+    for (int e = 0; e < 2; e++) {
+      //if another component shares this end the wires stay with that component
+      if (sharedWithOther(ends[e], comp)) continue;
+      for (Curve curve : curves) {
+        if (curve.active) continue;
+        if (curve.start == ends[e]) movingWires.add(new WireEnd(curve, true, e));
+        if (curve.end == ends[e]) movingWires.add(new WireEnd(curve, false, e));
+      }
+    }
+  }
+
+  boolean sharedWithOther(CircuitNode node, Component comp) {
+    for (Component other : components) {
+      if (other != comp && !other.beingPlaced && (other.node1 == node || other.node2 == node)) return true;
+    }
+    return false;
+  }
+
+  //start moving the wire segment under the mouse
+  boolean grabSegment() {
+    Curve curve = curveAtMouse();
+    if (curve == null) return false;
+    dragSaved = copyPoints(curve.points);
+    curve.points = simplifyPoints(curve.points);
+    int i = curve.segmentAt(mouseX-accumX, mouseY-accumY);
+    if (i < 0) {
+      curve.points = dragSaved;
+      return false;
+    }
+    dragHorizontal = curve.points.get(i).y == curve.points.get(i+1).y;
+    //if an end segment is moved, add a corner so the wire stays on its node
+    if (i == 0) {
+      curve.points.add(0, curve.points.get(0).copy());
+      i++;
+    }
+    if (i + 1 == curve.points.size() - 1) {
+      curve.points.add(curve.points.get(curve.points.size() - 1).copy());
+    }
+    dragCurve = curve;
+    dragIndex = i;
+    movePressX = snapMouseX();
+    movePressY = snapMouseY();
+    moveDidMove = false;
+    return true;
+  }
+
+  //make what is being moved follow the mouse
+  void updateMove() {
+    int gx = snapMouseX();
+    int gy = snapMouseY();
+    if (gx != movePressX || gy != movePressY) moveDidMove = true;
+
+    if (movingComp != null) {
+      movingComp.x = gx + moveOffX;
+      movingComp.y = gy + moveOffY;
+      PVector[] ends = movingComp.endPoints();
+      for (WireEnd we : movingWires) {
+        we.curve.points = copyPoints(we.saved);
+      }
+      for (WireEnd we : movingWires) {
+        we.curve.points = reroute(we.curve.points, we.atStart, ends[we.endIndex]);
+      }
+    } else if (dragCurve != null) {
+      PVector a = dragCurve.points.get(dragIndex);
+      PVector b = dragCurve.points.get(dragIndex + 1);
+      if (dragHorizontal) {
+        a.y = gy;
+        b.y = gy;
+      } else {
+        a.x = gx;
+        b.x = gx;
+      }
+    }
+  }
+
+  //put the component down and connect it (and its wires) to the nodes at its new position
+  void dropComponent() {
+    Component comp = movingComp;
+    movingComp = null;
+    CircuitNode old1 = comp.node1;
+    CircuitNode old2 = comp.node2;
+    PVector[] ends = comp.endPoints();
+    CircuitNode new1 = addNode((int) ends[0].x, (int) ends[0].y);
+    CircuitNode new2 = addNode((int) ends[1].x, (int) ends[1].y);
+    comp.node1 = new1;
+    comp.node2 = new2;
+
+    //move the wires that followed over to the new nodes
+    for (WireEnd we : movingWires) {
+      CircuitNode oldNode = we.endIndex == 0 ? old1 : old2;
+      CircuitNode newNode = we.endIndex == 0 ? new1 : new2;
+      if (we.atStart) {
+        we.curve.start = newNode;
+      } else {
+        we.curve.end = newNode;
+      }
+      newNode.numConnections++;
+      oldNode.numConnections--;
+    }
+    movingWires.clear();
+
+    old1.numConnections--;
+    old2.numConnections--;
+    removeIfOrphan(old1);
+    removeIfOrphan(old2);
+    invalidateResults();
+  }
+
+  void dropSegment() {
+    dragCurve.points = simplifyPoints(dragCurve.points);
+    dragCurve = null;
+  }
+
+  //put back whatever is being moved, returns true if something was
+  boolean cancelMove() {
+    if (movingComp != null) {
+      movingComp.x = moveOrigX;
+      movingComp.y = moveOrigY;
+      movingComp.rotation = moveOrigRot;
+      for (WireEnd we : movingWires) {
+        we.curve.points = copyPoints(we.saved);
+      }
+      movingWires.clear();
+      movingComp = null;
+      return true;
+    }
+    if (dragCurve != null) {
+      dragCurve.points = dragSaved;
+      dragCurve = null;
+      return true;
+    }
+    return false;
+  }
+
+  //change the value of the component under the mouse
+  void editHovered() {
+    if (!isIdle()) return;
+    Component comp = componentAtMouse();
+    if (comp == null || comp.type == "Switch" || comp.type == "Voltmeter" || comp.type == "Ammeter" || comp.type == "Diode") return;
+    editingComp = comp;
+    editBox.popUp(str(comp.value));
+  }
+
+  //delete the component or wire under the mouse
+  void deleteHovered() {
+    Component comp = hoverComponent();
+    if (comp != null) {
+      deleteComponent(comp);
+      return;
+    }
+    Curve curve = hoverCurve();
+    if (curve != null) {
+      deleteWire(curve);
+    }
+  }
+
+  void deleteComponent(Component comp) {
+    components.remove(comp);
+    comp.node1.numConnections--;
+    comp.node2.numConnections--;
+    removeIfOrphan(comp.node1);
+    removeIfOrphan(comp.node2);
+    invalidateResults();
+  }
+
+  void deleteWire(Curve curve) {
+    curves.remove(curve);
+    if (currentCurve == curve) currentCurve = null;
+    curve.start.numConnections--;
+    removeIfOrphan(curve.start);
+    if (curve.end != null) {
+      curve.end.numConnections--;
+      removeIfOrphan(curve.end);
+    }
+    invalidateResults();
+  }
+
+  //remove a node that nothing is connected to anymore
+  void removeIfOrphan(CircuitNode n) {
+    int k = nodeKey(n.x, n.y);
+    if (n.numConnections < 1 && !n.permanent && nodes.get(k) == n) {
+      nodes.remove(k);
+    }
+  }
+
+  //the circuit changed so old simulation results no longer apply
+  void invalidateResults() {
+    for (Component comp : components) {
+      comp.simulated = false;
+      comp.simulatedTransient = false;
+      comp.valFound = false;
+    }
+  }
+}
+
+//----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+//one end of a wire that follows a component while it is moved
+class WireEnd {
+  Curve curve;
+  boolean atStart;//which end of the wire
+  int endIndex;//which end of the component (0 = node1, 1 = node2)
+  ArrayList<PVector> saved;//wire's points before the move
+
+  WireEnd(Curve curve, boolean atStart, int endIndex) {
+    this.curve = curve;
+    this.atStart = atStart;
+    this.endIndex = endIndex;
+    saved = copyPoints(curve.points);
+  }
+}
+
+ArrayList<PVector> copyPoints(ArrayList<PVector> pts) {
+  ArrayList<PVector> out = new ArrayList<PVector>();
+  for (PVector p : pts) {
+    out.add(p.copy());
+  }
+  return out;
+}
+
+//remove repeated points and corners that aren't really corners
+ArrayList<PVector> simplifyPoints(ArrayList<PVector> pts) {
+  ArrayList<PVector> dedup = new ArrayList<PVector>();
+  for (PVector p : pts) {
+    if (dedup.size() > 0) {
+      PVector last = dedup.get(dedup.size() - 1);
+      if (last.x == p.x && last.y == p.y) continue;
+    }
+    dedup.add(p.copy());
+  }
+  if (dedup.size() == 0) return copyPoints(pts);
+  if (dedup.size() == 1) {
+    dedup.add(dedup.get(0).copy());
+    return dedup;
+  }
+  ArrayList<PVector> out = new ArrayList<PVector>();
+  out.add(dedup.get(0));
+  for (int i = 1; i < dedup.size() - 1; i++) {
+    PVector a = out.get(out.size() - 1);
+    PVector b = dedup.get(i);
+    PVector n = dedup.get(i + 1);
+    if ((a.x == b.x && b.x == n.x) || (a.y == b.y && b.y == n.y)) continue;
+    out.add(b);
+  }
+  out.add(dedup.get(dedup.size() - 1));
+  return out;
+}
+
+//move one end of a wire to p, adding a corner so every segment stays horizontal or vertical
+ArrayList<PVector> reroute(ArrayList<PVector> pts, boolean atStart, PVector p) {
+  ArrayList<PVector> a = copyPoints(pts);
+  if (atStart) java.util.Collections.reverse(a);
+  int n = a.size();
+  if (n >= 2) {
+    PVector prev = a.get(n - 2);
+    PVector last = a.get(n - 1);
+    boolean wasHorizontal = prev.y == last.y && prev.x != last.x;
+    a.set(n - 1, p.copy());
+    if (prev.x != p.x && prev.y != p.y) {
+      if (wasHorizontal) {
+        a.add(n - 1, new PVector(p.x, prev.y));
+      } else {
+        a.add(n - 1, new PVector(prev.x, p.y));
+      }
+    }
+  } else if (n == 1) {
+    a.set(0, p.copy());
+  }
+  ArrayList<PVector> out = simplifyPoints(a);
+  if (atStart) java.util.Collections.reverse(out);
+  return out;
 }
 
 //----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -415,6 +886,11 @@ class Button {
     } else {
       isPressed = false;
     }
+  }
+
+  //is the mouse over the button
+  boolean over() {
+    return mouseX > x && mouseX < x + w && mouseY > y && mouseY < y + h;
   }
 
   void drawButton() {
@@ -493,6 +969,21 @@ class Curve {
 
     endShape();
   }
+
+  //index of the segment within 5 pixels of (px, py), or -1 if none
+  int segmentAt(float px, float py) {
+    for (int i = 0; i < points.size() - 1; i++) {
+      PVector a = points.get(i);
+      PVector b = points.get(i + 1);
+      if (a.x == b.x && a.y == b.y) continue;
+      if (a.y == b.y) {
+        if (abs(py - a.y) <= 5 && px >= min(a.x, b.x) - 5 && px <= max(a.x, b.x) + 5) return i;
+      } else if (a.x == b.x) {
+        if (abs(px - a.x) <= 5 && py >= min(a.y, b.y) - 5 && py <= max(a.y, b.y) + 5) return i;
+      }
+    }
+    return -1;
+  }
 }
 
 //----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -569,6 +1060,20 @@ class Component {
       }
       delay(100);
     }
+  }
+
+  //positions of node1 and node2 for the current position and rotation (same as when placing)
+  PVector[] endPoints() {
+    int r = (rotation % 360 + 360) % 360;
+    if (r == 0) return new PVector[] {new PVector(x+50, y), new PVector(x-50, y)};
+    if (r == 90) return new PVector[] {new PVector(x, y+50), new PVector(x, y-50)};
+    if (r == 180) return new PVector[] {new PVector(x-50, y), new PVector(x+50, y)};
+    return new PVector[] {new PVector(x, y-50), new PVector(x, y+50)};
+  }
+
+  //is the mouse over the component
+  boolean isHovered() {
+    return rotation%180==0&&mouseX-accumX>x-40&&mouseX-accumX<x+40&&mouseY-accumY>y-25&&mouseY-accumY<y+25||rotation%180==90&&mouseX-accumX>x-25&&mouseX-accumX<x+25&&mouseY-accumY>y-40&&mouseY-accumY<y+40;
   }
 
   // Convert value to readable engineering notation

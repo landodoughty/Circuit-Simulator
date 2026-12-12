@@ -7,6 +7,7 @@ Chart chart1;
 Simulator sim;
 boolean simulate = false;
 boolean simInput = false;
+boolean pressConsumed = false;//true while the current mouse press was used to pick up/drop something
 
 PopupInputBox input = new PopupInputBox(1000/2, 35, 300, 60, "How long should the simulation run", "s");
 PopupInputBox input2 = new PopupInputBox(1000/2, 35, 300, 60, "How long should the time increment be", "s");
@@ -194,6 +195,11 @@ void simulate() {
 void mousePressed() {
   if (mouseButton == CENTER) {
     dragging = true;
+    return;
+  }
+  //pick up or drop a component/wire - if so the rest of the program ignores this press
+  if (c.handleMoveClick()) {
+    pressConsumed = true;
   }
 }
 
@@ -204,18 +210,49 @@ void mouseReleased() {
     accumY = round(offsetY/10)*10;
     //lock to grid when released
   }
+  //drop a component/wire that was dragged with the mouse held down
+  if (mouseButton == LEFT) {
+    c.handleMoveRelease();
+  }
+  pressConsumed = false;
 }
 
 void keyPressed() {
   if (key == ESC) {
     key = 0;  // Prevents Processing from closing the sketch
-    //if(
+    //put back a component/wire being moved, otherwise let the rest of the program handle escape
+    if (c.cancelMove()) {
+      return;
+    }
     escapePressed=true;
     //println(escapePressed);
+  } else if (anyPopupActive()) {
+    //typing goes to the input box
   } else if (key == 's') {
     Converter conv = new Converter(c);//converts to graph and combines nodes
     sim = new Simulator(conv.convert());
     simulate = true;//this tells the simulate function to actually run
     delay(100);
+  } else if ((key == 'r' || key == 'R') && c.movingComp != null) {
+    //rotate a component being moved
+    c.movingComp.rotation += 90;
+  } else if (key == 'e' || key == 'E') {
+    //edit value of the component under the mouse
+    c.editHovered();
+    key = ' ';
+  } else if (key == DELETE || key == BACKSPACE) {
+    //delete the component or wire under the mouse
+    c.deleteHovered();
   }
+}
+
+//true if any input box is open (or the simulation is asking for its settings)
+boolean anyPopupActive() {
+  if (simulate || input.isActive || input2.isActive) return true;
+  if (c.input.isActive || c.input2.isActive || c.editBox.isActive || c.editBox2.isActive) return true;
+  for (Component comp : c.components) {
+    if (comp.fvat.isActive || comp.ftav.isActive || comp.ftac.isActive) return true;
+    if (comp.findValueAtTime || comp.findTimeAtVoltage || comp.findTimeAtCurrent) return true;
+  }
+  return false;
 }

@@ -3,12 +3,12 @@
 // Enter submits, Escape cancels, Backspace deletes.
 
 class PopupInputBox {
-  constructor(prompt, unit, onSubmit, onCancel) {
+  constructor(prompt, unit, onSubmit, onCancel, initialText) {
     this.prompt = prompt;
     this.unit = unit;
     this.onSubmit = onSubmit;
     this.onCancel = onCancel;
-    this.inputText = "";
+    this.inputText = initialText || "";
     this.h = 60;
   }
 
@@ -66,8 +66,9 @@ class PopupInputBox {
 // only one popup is shown at a time
 let activePopup = null;
 
-function askNumber(prompt, unit, onSubmit, onCancel) {
-  activePopup = new PopupInputBox(prompt, unit, onSubmit, onCancel);
+// initialText (optional) starts in the box, e.g. the current value when editing
+function askNumber(prompt, unit, onSubmit, onCancel, initialText) {
+  activePopup = new PopupInputBox(prompt, unit, onSubmit, onCancel, initialText);
 }
 
 function closePopup() {
