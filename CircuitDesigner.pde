@@ -524,9 +524,14 @@ class Circuit {
 
     //draw nodes
     if (showJunction) {
+      CircuitNode hoverN = hoverNode();//node that Delete would remove is highlighted
       for (Map.Entry entry : nodes.entrySet()) {
         CircuitNode n = (CircuitNode) entry.getValue();
-        n.drawNode();
+        if (n == hoverN) {
+          n.drawHighlighted();
+        } else {
+          n.drawNode();
+        }
       }
     }
     //draw buttons
@@ -814,8 +819,18 @@ class Circuit {
     editBox.popUp(str(comp.value));
   }
 
-  //delete the component or wire under the mouse
+  //delete the node, component or wire under the mouse,
+  //or while drawing a wire, take back its last corner
   void deleteHovered() {
+    if (currentCurve != null && currentCurve.active) {
+      removeLastWirePoint();
+      return;
+    }
+    CircuitNode node = hoverNode();
+    if (node != null) {
+      deleteNode(node);
+      return;
+    }
     Component comp = hoverComponent();
     if (comp != null) {
       deleteComponent(comp);
@@ -825,6 +840,38 @@ class Circuit {
     if (curve != null) {
       deleteWire(curve);
     }
+  }
+
+  //node under the mouse that Delete would remove
+  CircuitNode hoverNode() {
+    if (!isIdle() || overAnyButton()) return null;
+    return nodeAtMouse();
+  }
+
+  //remove the last corner of the wire being drawn, with none left the wire is cancelled
+  void removeLastWirePoint() {
+    //a new wire starts with two copies of its start point
+    if (currentCurve.points.size() > 2) {
+      currentCurve.points.remove(currentCurve.points.size() - 1);
+    } else {
+      currentCurve.start.numConnections--;
+      curves.remove(currentCurve);
+      removeIfOrphan(currentCurve.start);
+      currentCurve = null;
+    }
+  }
+
+  //remove a node and every wire connected to it
+  //(a component's end can't be removed, so the node stays if a component uses it)
+  void deleteNode(CircuitNode node) {
+    for (Curve curve : new ArrayList<Curve>(curves)) {
+      if (curve.start == node || curve.end == node) {
+        deleteWire(curve);
+      }
+    }
+    node.permanent = false;
+    removeIfOrphan(node);
+    invalidateResults();
   }
 
   void deleteComponent(Component comp) {
@@ -972,7 +1019,23 @@ class CircuitNode {
     circle(x+accumX, y+accumY, 10);
     noFill();
     if(labelNode){
-       text(label,x-10+accumX,y-10+accumY); 
+       text(label,x-10+accumX,y-10+accumY);
+    }
+  }
+
+  //drawn bigger and in blue when the mouse is over it (Delete would remove it)
+  void drawHighlighted() {
+    stroke(highlightColor);
+    if (numConnections>=2) {
+      fill(highlightColor);
+    }
+    circle(x+accumX, y+accumY, 14);
+    noFill();
+    stroke(0);
+    if(labelNode){
+       fill(0);
+       text(label,x-10+accumX,y-10+accumY);
+       noFill();
     }
   }
   

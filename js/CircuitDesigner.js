@@ -519,12 +519,46 @@ class Circuit {
     return true;
   }
 
-  // delete the component or wire under the mouse
+  // delete the node, component or wire under the mouse,
+  // or while drawing a wire, take back its last corner
   deleteHovered() {
+    if (this.currentCurve && this.currentCurve.active && !activePopup) {
+      this.removeLastWirePoint();
+      return true;
+    }
+    const node = this.hoverNode();
+    if (node) {
+      this.deleteNode(node);
+      return true;
+    }
     const target = this.hoverTarget();
     if (target instanceof Component) this.deleteComponent(target);
     else if (target instanceof Curve) this.deleteWire(target);
     return target !== null;
+  }
+
+  // node under the mouse that Delete would remove (highlighted)
+  hoverNode() {
+    return this.isIdle() ? this.nodeAtMouse() || null : null;
+  }
+
+  // remove the last corner of the wire being drawn; with none left the wire is cancelled
+  removeLastWirePoint() {
+    const cc = this.currentCurve;
+    // a new wire starts with two copies of its start point
+    if (cc.points.length > 2) cc.points.pop();
+    else this.cancelCurrentCurve();
+  }
+
+  // remove a node and every wire connected to it.
+  // A component's end can't be removed, so the node stays if a component uses it.
+  deleteNode(node) {
+    for (const curve of this.curves.slice()) {
+      if (curve.start === node || curve.end === node) this.deleteWire(curve);
+    }
+    node.permanent = false;
+    this.removeIfOrphan(node);
+    this.invalidateResults();
   }
 
   deleteComponent(comp) {
@@ -628,7 +662,8 @@ class Circuit {
 
     // nodes
     if (showJunction) {
-      for (const n of this.nodes.values()) n.drawNode();
+      const hoverNode = this.hoverNode();
+      for (const n of this.nodes.values()) n.drawNode(n === hoverNode);
     }
 
     // buttons
@@ -656,12 +691,12 @@ class CircuitNode {
     this.explored = false; // used by the Converter
   }
 
-  drawNode() {
-    stroke(0);
+  drawNode(highlight) {
+    stroke(highlight ? HIGHLIGHT : 0);
     strokeWeight(2);
-    if (this.numConnections >= 2) fill(0);
+    if (this.numConnections >= 2) fill(highlight ? HIGHLIGHT : 0);
     else noFill();
-    circle(this.x + accumX, this.y + accumY, 10);
+    circle(this.x + accumX, this.y + accumY, highlight ? 14 : 10);
     if (this.labelText) {
       noStroke();
       fill(0);

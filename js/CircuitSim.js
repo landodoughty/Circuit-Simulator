@@ -16,7 +16,7 @@ let statusTime = 0;
 
 const HELP_TEXT = [
   "S: simulate · R: rotate · Esc: cancel · Enter: end wire · Right-click: add node · Middle-drag: pan",
-  "Click or drag a part/wire: move it · Hover + E: edit value · Hover + Delete: delete · Hover + T/V/C: find values",
+  "Click/drag part or wire: move · Hover + E: edit · Hover + Delete: delete part/wire/node · Backspace while drawing: undo corner · Hover + T/V/C: find values",
 ];
 
 function setStatus(msg) {
