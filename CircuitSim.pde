@@ -25,6 +25,46 @@ int accumY = 0;
 int offsetX = 0;
 int offsetY = 0;
 
+//zoom: 1 is normal size, the circuit point at (x, y) is drawn at (x*zoom + accumX, y*zoom + accumY)
+float zoom = 1;
+final float MIN_ZOOM = 0.25;
+final float MAX_ZOOM = 4;
+
+//circuit position under the mouse
+int wmx() {
+  return round((mouseX - accumX) / zoom);
+}
+
+int wmy() {
+  return round((mouseY - accumY) / zoom);
+}
+
+//zoom by factor, keeping the point at screen position (sx, sy) where it is
+void zoomAt(float sx, float sy, float factor) {
+  float newZoom = constrain(zoom * factor, MIN_ZOOM, MAX_ZOOM);
+  float wx = (sx - accumX) / zoom;
+  float wy = (sy - accumY) / zoom;
+  zoom = newZoom;
+  accumX = round(sx - wx * zoom);
+  accumY = round(sy - wy * zoom);
+  offsetX = accumX;
+  offsetY = accumY;
+}
+
+//back to normal size with nothing panned
+void resetView() {
+  zoom = 1;
+  accumX = accumY = offsetX = offsetY = 0;
+}
+
+//scroll wheel zooms around the mouse
+void mouseWheel(MouseEvent event) {
+  if (anyPopupActive()) return;
+  float count = event.getCount();
+  if (count < 0) zoomAt(mouseX, mouseY, 1.1);
+  if (count > 0) zoomAt(mouseX, mouseY, 1 / 1.1);
+}
+
 void draw() {
   //surface.setResizable(true);
   background(255);
@@ -236,6 +276,12 @@ void keyPressed() {
     //println(escapePressed);
   } else if (anyPopupActive()) {
     //typing goes to the input box
+  } else if (key == '+' || key == '=') {
+    zoomAt(width / 2, height / 2, 1.25);
+  } else if (key == '-' || key == '_') {
+    zoomAt(width / 2, height / 2, 1 / 1.25);
+  } else if (key == '0') {
+    resetView();
   } else if (key == 's') {
     Converter conv = new Converter(c);//converts to graph and combines nodes
     sim = new Simulator(conv.convert());
@@ -258,7 +304,7 @@ void keyPressed() {
 boolean anyPopupActive() {
   if (simulate || input.isActive || input2.isActive) return true;
   if (c.input.isActive || c.input2.isActive || c.editBox.isActive || c.editBox2.isActive) return true;
-  if (c.sourceDialogActive()) return true;
+  if (c.sourceDialogActive() || c.resetChoice.isActive) return true;
   for (Component comp : c.components) {
     if (comp.fvat.isActive || comp.ftav.isActive || comp.ftac.isActive) return true;
     if (comp.findValueAtTime || comp.findTimeAtVoltage || comp.findTimeAtCurrent) return true;

@@ -93,10 +93,10 @@ function reroute(pts, atStart, p) {
 
 // mouse position in circuit coordinates (accounts for panning)
 function worldMouseX() {
-  return mouseX - accumX;
+  return (mouseX - accumX) / zoom;
 }
 function worldMouseY() {
-  return mouseY - accumY;
+  return (mouseY - accumY) / zoom;
 }
 
 // convert value to readable engineering notation
@@ -127,6 +127,7 @@ class Circuit {
       new Button("Show/Hide Nodes", () => (showJunction = !showJunction)),
       new Button("Show/Hide Labels", () => (showLabel = !showLabel)),
       new Button("Show/Hide Crosshair", () => (showCrosshair = !showCrosshair)),
+      new Button("Reset", () => this.confirmReset()),
     ];
     this.layout();
   }
@@ -135,6 +136,26 @@ class Circuit {
   layout() {
     this.buttons.forEach((b, i) => b.setRect(55, 35 + 70 * i, 100, 60));
     this.toggleButtons.forEach((b, i) => b.setRect(width - 85, 35 + 70 * i, 160, 60));
+  }
+
+  // ask before clearing everything (Cancel is highlighted so Enter doesn't clear by accident)
+  confirmReset() {
+    chooseOption("Clear the whole circuit?", ["Yes, clear", "Cancel"], 1, (i) => {
+      if (i === 0) this.reset();
+    });
+  }
+
+  // remove every component, wire and node, and go back to the starting view
+  reset() {
+    this.curves = [];
+    this.components = [];
+    this.nodes.clear();
+    this.currentCurve = null;
+    this.placing = null;
+    this.moveState = null;
+    this.segDrag = null;
+    sim = null;
+    resetView();
   }
 
   update() {
@@ -626,21 +647,26 @@ class Circuit {
   showCircuit() {
     strokeWeight(1);
 
-    // grid
-    if (showGrid) {
+    // grid (a line every 20 circuit units, skipped when zoomed so far out it would be solid)
+    const spacing = 20 * zoom;
+    if (showGrid && spacing >= 5) {
       stroke(200);
-      for (let i = accumX % 20; i < width; i += 20) line(i, 0, i, height);
-      for (let i = accumY % 20; i < height; i += 20) line(0, i, width, i);
+      for (let i = ((accumX % spacing) + spacing) % spacing; i < width; i += spacing) line(i, 0, i, height);
+      for (let i = ((accumY % spacing) + spacing) % spacing; i < height; i += spacing) line(0, i, width, i);
     }
 
     if (showCrosshair) {
       stroke(100);
-      const gx = snap(worldMouseX()) + accumX;
-      const gy = snap(worldMouseY()) + accumY;
+      const gx = snap(worldMouseX()) * zoom + accumX;
+      const gy = snap(worldMouseY()) * zoom + accumY;
       line(0, gy, width, gy);
       line(gx, 0, gx, height);
     }
 
+    // everything below is drawn in circuit coordinates, panned and zoomed
+    push();
+    translate(accumX, accumY);
+    scale(zoom);
     strokeWeight(2);
 
     // whatever would be picked up, or is being moved, is drawn highlighted
@@ -665,6 +691,7 @@ class Circuit {
       const hoverNode = this.hoverNode();
       for (const n of this.nodes.values()) n.drawNode(n === hoverNode);
     }
+    pop();
 
     // buttons
     for (const b of this.buttons) b.drawButton();
@@ -696,13 +723,13 @@ class CircuitNode {
     strokeWeight(2);
     if (this.numConnections >= 2) fill(highlight ? HIGHLIGHT : 0);
     else noFill();
-    circle(this.x + accumX, this.y + accumY, highlight ? 14 : 10);
+    circle(this.x, this.y, highlight ? 14 : 10);
     if (this.labelText) {
       noStroke();
       fill(0);
       textSize(16);
       textAlign(CENTER, CENTER);
-      text(this.labelText, this.x - 10 + accumX, this.y - 12 + accumY);
+      text(this.labelText, this.x - 10, this.y - 12);
     }
   }
 
@@ -786,24 +813,25 @@ class Curve {
 
     noFill();
     beginShape();
-    for (const p of this.points) vertex(p.x + accumX, p.y + accumY);
+    for (const p of this.points) vertex(p.x, p.y);
     endShape();
 
     // remove the two preview points
     if (this.active) this.points.length -= 2;
   }
 
-  // index of the segment within 5 pixels of (x, y), or -1
+  // index of the segment within 5 screen pixels of (x, y), or -1
   segmentAt(x, y) {
     const pts = this.points;
+    const tol = 5 / zoom;
     for (let i = 0; i < pts.length - 1; i++) {
       const a = pts[i];
       const b = pts[i + 1];
       if (a.x === b.x && a.y === b.y) continue;
       if (a.y === b.y) {
-        if (Math.abs(y - a.y) <= 5 && x >= Math.min(a.x, b.x) - 5 && x <= Math.max(a.x, b.x) + 5) return i;
+        if (Math.abs(y - a.y) <= tol && x >= Math.min(a.x, b.x) - tol && x <= Math.max(a.x, b.x) + tol) return i;
       } else if (a.x === b.x) {
-        if (Math.abs(x - a.x) <= 5 && y >= Math.min(a.y, b.y) - 5 && y <= Math.max(a.y, b.y) + 5) return i;
+        if (Math.abs(x - a.x) <= tol && y >= Math.min(a.y, b.y) - tol && y <= Math.max(a.y, b.y) + tol) return i;
       }
     }
     return -1;
@@ -939,7 +967,7 @@ class Component {
     }
 
     push();
-    translate(this.x + accumX, this.y + accumY);
+    translate(this.x, this.y);
     noStroke();
     fill(0);
     textSize(16);
@@ -965,7 +993,7 @@ class Component {
   // draw the component symbol, rotated around its center
   drawComponent(highlight) {
     push();
-    translate(this.x + accumX, this.y + accumY);
+    translate(this.x, this.y);
     rotate(radians(this.rotation));
     stroke(highlight ? HIGHLIGHT : 0);
     strokeWeight(2);

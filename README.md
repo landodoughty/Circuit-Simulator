@@ -31,6 +31,12 @@ Hovering over a placed component or wire highlights it in blue. Click it to pick
 * Delete a node by hovering over it (it turns blue) and pressing Delete or Backspace. This removes the node and every wire connected to it, including nodes placed with right click. Nodes at the end of a component stay as long as the component is there, but their wires are removed.
 Changing the circuit clears the previous simulation results, so press 'S' again to re-simulate.
 
+**Zooming, Panning, and Starting Over**
+* Zoom in and out with the scroll wheel (it zooms around the mouse), or with '+' and '-' (around the middle of the screen). Zoom goes from 25% to 400%, and the current zoom is shown on screen.
+* Pan by dragging with the middle mouse button.
+* Press '0' to go back to 100% zoom with nothing panned.
+* The Reset button (under the Show/Hide buttons) clears the whole circuit and resets the view. It asks first, with Cancel selected, so pressing Enter or Escape keeps your circuit; click "Yes, clear" or press 1 to clear it.
+
 **Simulating the circuit**
 To simulate the circuit, press 'S'. If your circuit is purely resistive(contains only DC sources and resistors), the circuit will immediately simulate, and by hovering your cursor over any resistor or source, you can determine its voltage, current, and power. If your circuit contains time based components(capacitors, inductors, or non-DC sources), a pop up will appear asking you to input how long yo simulate for. Once you have filled this in, it will ask for the time increment of the simulation. Do not worry too much about getting these values perfect on the first try, as you can always re-simulate by pressing 'S'. Generally, starting out with a time increment of 0.001 is a good idea, but keep in mind there is a limit to how many datapoints the simulation will collect so if you try to have very small increments over a long simulation period it will likely cut short. Once again, hovering over a component will show its values, this time in graph form.
 

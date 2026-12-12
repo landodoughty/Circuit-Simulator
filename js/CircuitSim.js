@@ -4,11 +4,30 @@ let circuit;
 let sim = null;
 let dragging = false;
 
-// panning offset of the circuit
+// panning offset (screen pixels) and zoom of the circuit: screen = circuit * zoom + accum
 let accumX = 0;
 let accumY = 0;
 let offsetX = 0;
 let offsetY = 0;
+let zoom = 1;
+const MIN_ZOOM = 0.25;
+const MAX_ZOOM = 4;
+
+// zoom by factor, keeping the circuit point under screen position (sx, sy) where it is
+function zoomAt(sx, sy, factor) {
+  const newZoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom * factor));
+  accumX = sx - ((sx - accumX) * newZoom) / zoom;
+  accumY = sy - ((sy - accumY) * newZoom) / zoom;
+  offsetX = accumX;
+  offsetY = accumY;
+  zoom = newZoom;
+}
+
+// back to no zoom and no panning
+function resetView() {
+  zoom = 1;
+  accumX = accumY = offsetX = offsetY = 0;
+}
 
 // short message shown at the top of the screen
 let statusMessage = "";
@@ -17,6 +36,7 @@ let statusTime = 0;
 const HELP_TEXT = [
   "S: simulate · R: rotate · Esc: cancel · Enter: end wire · Right-click: add node · Middle-drag: pan",
   "Click/drag part or wire: move · Hover + E: edit · Hover + Delete: delete part/wire/node · Backspace while drawing: undo corner · Hover + T/V/C: find values",
+  "Scroll or +/-: zoom · 0: reset zoom and pan",
 ];
 
 function setStatus(msg) {
@@ -57,6 +77,7 @@ function draw() {
     textAlign(CENTER, CENTER);
     text(HELP_TEXT[0], width / 2, 12);
     text(HELP_TEXT[1], width / 2, 28);
+    text(`Zoom ${Math.round(zoom * 100)}% · ` + HELP_TEXT[2], width / 2, 44);
   }
 
   if (statusMessage && millis() - statusTime < 4000) {
@@ -193,13 +214,20 @@ function mousePressed() {
 function mouseReleased() {
   if (mouseButton === LEFT) circuit.handleMouseReleased();
   if (mouseButton === CENTER && dragging) {
-    // lock to grid when released
+    // lock to whole pixels when released
     dragging = false;
-    accumX = Math.round(offsetX / gridSize) * gridSize;
-    accumY = Math.round(offsetY / gridSize) * gridSize;
+    accumX = Math.round(offsetX);
+    accumY = Math.round(offsetY);
     offsetX = accumX;
     offsetY = accumY;
   }
+}
+
+// mouse wheel zooms around the mouse
+function mouseWheel(event) {
+  if (activePopup) return;
+  zoomAt(mouseX, mouseY, event.delta > 0 ? 1 / 1.1 : 1.1);
+  return false;
 }
 
 // returning false stops the browser's default action for keys this program uses
@@ -219,6 +247,20 @@ function keyPressed() {
 
   if (keyCode === DELETE || keyCode === BACKSPACE) {
     return circuit.deleteHovered() ? false : undefined;
+  }
+
+  // zoom around the middle of the screen, 0 resets the view
+  if (key === "+" || key === "=") {
+    zoomAt(width / 2, height / 2, 1.25);
+    return false;
+  }
+  if (key === "-" || key === "_") {
+    zoomAt(width / 2, height / 2, 1 / 1.25);
+    return false;
+  }
+  if (key === "0") {
+    resetView();
+    return false;
   }
 
   const k = key.toLowerCase();

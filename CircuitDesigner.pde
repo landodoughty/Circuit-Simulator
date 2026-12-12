@@ -13,6 +13,7 @@ Button showGridButton;
 Button showJunctionButton;
 Button showLabelButton;
 Button showCrosshairButton;
+Button resetButton;
 color highlightColor = 0xff1F6FD1;//color of a component/wire the mouse would pick up
 
 
@@ -60,6 +61,7 @@ class Circuit {
     showJunctionButton = new Button(width-65, 105, 120, 60, color(150, 150, 150), "Show/Hide Nodes");
     showLabelButton = new Button(width-65, 175, 120, 60, color(150, 150, 150), "Show/Hide Labels");
     showCrosshairButton = new Button(width-65, 245, 120, 60, color(150, 150, 150), "Show/Hide Crosshair");
+    resetButton = new Button(width-65, 315, 120, 60, color(150, 150, 150), "Reset");
 
 
     //setup of all the buttons for the circuit
@@ -90,6 +92,25 @@ class Circuit {
   boolean sourceIsNew;//new sources are removed if escape is pressed
   String origWaveform;//an edited source's settings, put back if escape is pressed
   float origValue, origFrequency, origOffset;
+
+  //asks before clearing the whole circuit
+  ChoicePopup resetChoice = new ChoicePopup("Clear the whole circuit?", new String[] {"Yes, clear", "Cancel"});
+
+  //remove everything and put the view back to normal
+  void clearAll() {
+    curves.clear();
+    components.clear();
+    nodes.clear();
+    currentCurve = null;
+    movingComp = null;
+    movingWires.clear();
+    dragCurve = null;
+    editingComp = null;
+    sourceTarget = null;
+    sim = null;
+    simulate = false;
+    resetView();
+  }
 
   boolean sourceDialogActive() {
     return sourceChoice.isActive || sourceValueBox.isActive || freqBox.isActive || offsetBox.isActive;
@@ -211,6 +232,22 @@ class Circuit {
       return;
     }
 
+    //asking whether to clear the whole circuit
+    if (resetChoice.isActive) {
+      if (escapePressed) {
+        escapePressed = false;
+        resetChoice.isActive = false;
+        return;
+      }
+      resetChoice.update();
+      if (!resetChoice.isActive) {
+        //ignore the rest of this press so it doesn't land on whatever is under the popup
+        if (mousePressed) pressConsumed = true;
+        if (resetChoice.chosen == 0) clearAll();
+      }
+      return;
+    }
+
     //popups asking for a source's type and settings
     if (sourceDialogActive()) {
       updateSourceDialog();
@@ -296,6 +333,14 @@ class Circuit {
       return;
     }
 
+    //clear the whole circuit (asks first, Cancel is highlighted)
+    resetButton.update();
+    if (resetButton.isPressed) {
+      resetChoice.popUp(1);
+      pressConsumed = true;
+      return;
+    }
+
     //update component if one is being placed, then either place it or get rid of it
     for (Component c : components) {
       if (c.beingPlaced) {
@@ -354,13 +399,13 @@ class Circuit {
           //currently drawing a line
 
 
-          int gridX = round((mouseX-accumX) / (float) gridSize) * gridSize;
-          int gridY = round((mouseY-accumY) / (float) gridSize) * gridSize;
+          int gridX = round((wmx()) / (float) gridSize) * gridSize;
+          int gridY = round((wmy()) / (float) gridSize) * gridSize;
           float k = gridX + gridY * pow(10, (round(log((float) width) / log(10.0)) ) ) * 10;
 
           //if current point hasn't been added then add
           if (!currentCurve.points.contains(new PVector(gridX, gridY))) {
-            currentCurve.addPoint(mouseX-accumX, mouseY-accumY);
+            currentCurve.addPoint(wmx(), wmy());
           }
 
           //if you clicked on a node that isnt where you started
@@ -368,7 +413,7 @@ class Circuit {
             if (nodes.get((int) k)!= currentCurve.start) {
 
               //end the connectiion at the current point
-              currentCurve.addPoint(mouseX-accumX, mouseY-accumY);
+              currentCurve.addPoint(wmx(), wmy());
               currentCurve.active=false;
               currentCurve.end = nodes.get((int) k);
               currentCurve.end.numConnections+=1;
@@ -386,9 +431,9 @@ class Circuit {
           //create new curve
           currentCurve = new Curve(10);
           curves.add(currentCurve);
-          currentCurve.start= addNode(mouseX-accumX, mouseY-accumY);
-          currentCurve.addPoint(mouseX-accumX, mouseY-accumY);
-          currentCurve.addPoint(mouseX-accumX, mouseY-accumY);
+          currentCurve.start= addNode(wmx(), wmy());
+          currentCurve.addPoint(wmx(), wmy());
+          currentCurve.addPoint(wmx(), wmy());
         }
       }
 
@@ -396,7 +441,7 @@ class Circuit {
     } else if (mousePressed&&mouseButton==RIGHT) {
       //create a new node
       if (millis()>100+lastCircuitFinishedTime) {
-        CircuitNode n = addNode(mouseX-accumX, mouseY-accumY);
+        CircuitNode n = addNode(wmx(), wmy());
         n.permanent = true;
         n.numConnections-=1;
         lastCircuitFinishedTime = millis();
@@ -474,19 +519,24 @@ class Circuit {
 
     //show grid
     if (showGrid) {
+      //grid lines are 20 apart in the circuit, so they spread out when zoomed in
       stroke(200);
-      for (int i =0+accumX%20; i<width; i+= 20) {
-        line(i, 0, i, height);
-      }
-      for (int i =accumY%20; i<height; i+= 20) {
-        line(0, i, width, i);
+      float s = 20 * zoom;
+      if (s >= 5) {
+        for (float i = ((accumX % s) + s) % s; i < width; i += s) {
+          line(i, 0, i, height);
+        }
+        for (float i = ((accumY % s) + s) % s; i < height; i += s) {
+          line(0, i, width, i);
+        }
       }
     }
 
     stroke(100);
     if (showCrosshair) {
-      int gridX = round(mouseX / (float) gridSize) * gridSize;
-      int gridY = round(mouseY / (float) gridSize) * gridSize;
+      //through the grid point the mouse snaps to
+      float gridX = round(wmx() / (float) gridSize) * gridSize * zoom + accumX;
+      float gridY = round(wmy() / (float) gridSize) * gridSize * zoom + accumY;
       line(0, gridY, width, gridY);
       line(gridX, 0, gridX, height);
     }
@@ -496,6 +546,12 @@ class Circuit {
     //whatever the mouse would pick up, or is moving, is drawn highlighted
     Component hoverComp = hoverComponent();
     Curve hoverWire = hoverCurve();
+
+    //the circuit itself is drawn zoomed (everything already adds accumX/accumY, so zoom around that point)
+    pushMatrix();
+    translate(accumX, accumY);
+    scale(zoom);
+    translate(-accumX, -accumY);
 
     //draw connections
     for (Curve curve : curves) {
@@ -534,6 +590,22 @@ class Circuit {
         }
       }
     }
+    popMatrix();
+
+    //values of the component under the mouse, and the find value/time popups, are drawn unzoomed
+    for (int i = 0; i < components.size(); i++) {
+      Component comp = components.get(i);
+      comp.drawInfo();
+      comp.findValues();
+    }
+    if (zoom != 1) {
+      fill(0);
+      textSize(14);
+      textAlign(LEFT, BOTTOM);
+      text("Zoom " + round(zoom * 100) + "%  (0: reset)", 120, height - 5);
+      noFill();
+    }
+
     //draw buttons
     for (Button b : buttons) {
       b.drawButton();
@@ -542,6 +614,7 @@ class Circuit {
     showJunctionButton.drawButton();
     showLabelButton.drawButton();
     showCrosshairButton.drawButton();
+    resetButton.drawButton();
 
     //draw input box
     if (input.isActive) {
@@ -560,6 +633,7 @@ class Circuit {
     sourceValueBox.show();
     freqBox.show();
     offsetBox.show();
+    resetChoice.show();
   }
 
   //----- moving, editing and deleting existing components and wires -----
@@ -576,11 +650,11 @@ class Circuit {
   }
 
   int snapMouseX() {
-    return round((mouseX-accumX) / (float) gridSize) * gridSize;
+    return round((wmx()) / (float) gridSize) * gridSize;
   }
 
   int snapMouseY() {
-    return round((mouseY-accumY) / (float) gridSize) * gridSize;
+    return round((wmy()) / (float) gridSize) * gridSize;
   }
 
   //same key addNode uses for a grid position
@@ -602,7 +676,7 @@ class Circuit {
 
   Curve curveAtMouse() {
     for (Curve curve : curves) {
-      if (!curve.active && curve.segmentAt(mouseX-accumX, mouseY-accumY) >= 0) return curve;
+      if (!curve.active && curve.segmentAt(wmx(), wmy()) >= 0) return curve;
     }
     return null;
   }
@@ -611,7 +685,7 @@ class Circuit {
     for (Button b : buttons) {
       if (b.over()) return true;
     }
-    return showGridButton.over() || showJunctionButton.over() || showLabelButton.over() || showCrosshairButton.over();
+    return showGridButton.over() || showJunctionButton.over() || showLabelButton.over() || showCrosshairButton.over() || resetButton.over();
   }
 
   //component a click would pick up right now (clicking a node still starts a wire)
@@ -696,7 +770,7 @@ class Circuit {
     if (curve == null) return false;
     dragSaved = copyPoints(curve.points);
     curve.points = simplifyPoints(curve.points);
-    int i = curve.segmentAt(mouseX-accumX, mouseY-accumY);
+    int i = curve.segmentAt(wmx(), wmy());
     if (i < 0) {
       curve.points = dragSaved;
       return false;
@@ -1142,8 +1216,8 @@ class Curve {
 
     //if active add two points to show what circuit would be if placed
     if (active) {
-      this.addPoint(mouseX-accumX, mouseY-accumY);
-      this.addPoint(mouseX-accumX, mouseY-accumY);
+      this.addPoint(wmx(), wmy());
+      this.addPoint(wmx(), wmy());
     }
 
     //draw points
@@ -1160,16 +1234,17 @@ class Curve {
     endShape();
   }
 
-  //index of the segment within 5 pixels of (px, py), or -1 if none
+  //index of the segment within 5 screen pixels of (px, py), or -1 if none
   int segmentAt(float px, float py) {
+    float t = 5 / zoom;
     for (int i = 0; i < points.size() - 1; i++) {
       PVector a = points.get(i);
       PVector b = points.get(i + 1);
       if (a.x == b.x && a.y == b.y) continue;
       if (a.y == b.y) {
-        if (abs(py - a.y) <= 5 && px >= min(a.x, b.x) - 5 && px <= max(a.x, b.x) + 5) return i;
+        if (abs(py - a.y) <= t && px >= min(a.x, b.x) - t && px <= max(a.x, b.x) + t) return i;
       } else if (a.x == b.x) {
-        if (abs(px - a.x) <= 5 && py >= min(a.y, b.y) - 5 && py <= max(a.y, b.y) + 5) return i;
+        if (abs(px - a.x) <= t && py >= min(a.y, b.y) - t && py <= max(a.y, b.y) + t) return i;
       }
     }
     return -1;
@@ -1226,8 +1301,8 @@ class Component {
     //only updates if it is being placed
 
     //move to grid
-    x = round((mouseX-accumX) / (float) gridSize) * gridSize;
-    y = round((mouseY-accumY) / (float) gridSize) * gridSize;
+    x = round((wmx()) / (float) gridSize) * gridSize;
+    y = round((wmy()) / (float) gridSize) * gridSize;
 
     //rotate
     if (keyPressed&&key=='r') {
@@ -1267,7 +1342,7 @@ class Component {
 
   //is the mouse over the component
   boolean isHovered() {
-    return rotation%180==0&&mouseX-accumX>x-40&&mouseX-accumX<x+40&&mouseY-accumY>y-25&&mouseY-accumY<y+25||rotation%180==90&&mouseX-accumX>x-25&&mouseX-accumX<x+25&&mouseY-accumY>y-40&&mouseY-accumY<y+40;
+    return rotation%180==0&&wmx()>x-40&&wmx()<x+40&&wmy()>y-25&&wmy()<y+25||rotation%180==90&&wmx()>x-25&&wmx()<x+25&&wmy()>y-40&&wmy()<y+40;
   }
 
   // Convert value to readable engineering notation
@@ -1471,9 +1546,6 @@ class Component {
 
     noFill();
     popMatrix();
-    
-    findValues();
-    
   }
 
 
@@ -1563,9 +1635,13 @@ class Component {
         drawRotatedArc(x-i-7.5, y, 15, 30, 0, 180, rotation, x, y);
       }
     }
+  }
+
+  //simulated values (and the chart) of the component under the mouse, drawn in the corner of the screen
+  void drawInfo() {
     if (simulated) {
       //if hovering over component show data
-      if (rotation%180==0&&mouseX-accumX>x-40&&mouseX-accumX<x+40&&mouseY-accumY>y-25&&mouseY-accumY<y+25||rotation%180==90&&mouseX-accumX>x-25&&mouseX-accumX<x+25&&mouseY-accumY>y-40&&mouseY-accumY<y+40) {
+      if (isHovered()) {
         textSize(16);
         textAlign(RIGHT, CENTER);
         text(formatValue(abs(voltage), 3)+"V", 80, height - 60);
@@ -1574,7 +1650,7 @@ class Component {
       }
     } else if (simulatedTransient) {
       //if hovering over component show data
-      if (rotation%180==0&&mouseX-accumX>x-40&&mouseX-accumX<x+40&&mouseY-accumY>y-25&&mouseY-accumY<y+25||rotation%180==90&&mouseX-accumX>x-25&&mouseX-accumX<x+25&&mouseY-accumY>y-40&&mouseY-accumY<y+40) {
+      if (isHovered()) {
 
         if (valFound) {
           textSize(16);
