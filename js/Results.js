@@ -95,6 +95,7 @@ class Results {
   constructor() {
     this.lastFind = {}; // last value searched for with V and C
     this.hidden = false; // "Results panel" toggle in the side column
+    this.tagsHidden = false; // "Results on parts" toggle: the voltage/current tags on the circuit
     this.collapsed = false; // panel folded down to its header
     this.clear();
   }
@@ -121,8 +122,14 @@ class Results {
     return this.kind !== null;
   }
 
+  // the panel is showing
   get showing() {
     return this.active && !this.hidden;
+  }
+
+  // the tags on the parts and nodes are showing (separate from the panel)
+  get showTags() {
+    return this.active && !this.tagsHidden;
   }
 
   get transient() {
@@ -329,7 +336,7 @@ class Results {
 
   // color of a wire by its net's voltage: gray at 0 V, red for positive, blue for negative
   wireColor(curve) {
-    if (!this.showing || !curve.start || curve.start.netIndex === undefined || curve.start.netIndex < 0) return null;
+    if (!this.active || !curve.start || curve.start.netIndex === undefined || curve.start.netIndex < 0) return null;
     const net = this.nets[curve.start.netIndex];
     if (!net) return null;
     return this.voltColor(this.valueAt(net.v));
@@ -342,7 +349,7 @@ class Results {
   }
 
   drawOverlay() {
-    if (!this.showing) return;
+    if (!this.showTags) return;
     for (const it of this.items) this.drawPartTag(it);
     for (const net of this.nets) this.drawNetTag(net);
   }
@@ -945,7 +952,7 @@ class Results {
   // ----- hover card -----
 
   drawCard() {
-    if (!this.showing || this.scopeDrag) return;
+    if (!this.active || this.scopeDrag) return;
     const it = this.itemUnderMouse();
     if (!it) return;
     const c = it.comp;
@@ -1089,7 +1096,7 @@ class Results {
 
   // keys for the time cursor; returns true if the key was used
   handleKey(k, code) {
-    if (!this.showing || !this.transient) return false;
+    if (!this.active || !this.transient) return false;
     const span = this.view.t1 - this.view.t0;
     if (code === 32 || k === " ") {
       this.togglePlay();

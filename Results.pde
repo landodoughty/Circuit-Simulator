@@ -185,6 +185,7 @@ class Hit {
 
 class Results {
   boolean hidden = false;//"Results panel" toggle in the side column
+  boolean tagsHidden = false;//"Results on parts" toggle: the voltage/current tags on the circuit
   boolean collapsed = false;//panel folded down to its header
   String kind = null;//null, "dc" or "transient"
   ArrayList<ResultItem> items = new ArrayList<ResultItem>();
@@ -231,6 +232,11 @@ class Results {
 
   boolean showing() {
     return active() && !hidden;
+  }
+
+  //the tags on the parts and nodes are showing (separate from the panel)
+  boolean showTags() {
+    return active() && !tagsHidden;
   }
 
   boolean isTransient() {
@@ -390,7 +396,7 @@ class Results {
 
   //is this part drawn highlighted (its row or the part itself is under the mouse)
   boolean highlights(Component comp) {
-    if (!showing()) return false;
+    if (!active()) return false;
     ResultItem it = itemUnderMouse();
     return it != null && it.comp == comp;
   }
@@ -502,7 +508,7 @@ class Results {
 
   //color of a wire by its net's voltage: gray at 0 V, red for positive, blue for negative
   int wireColor(Curve curve, int normal) {
-    if (!showing() || curve.start == null || curve.start.netIndex < 0 || curve.start.netIndex >= nets.size()) return normal;
+    if (!active() || curve.start == null || curve.start.netIndex < 0 || curve.start.netIndex >= nets.size()) return normal;
     return voltColor(valueAt(nets.get(curve.start.netIndex).v));
   }
 
@@ -513,7 +519,7 @@ class Results {
   }
 
   void drawOverlay() {
-    if (!showing()) return;
+    if (!showTags()) return;
     pushMatrix();
     translate(accumX, accumY);
     for (ResultItem it : items) drawPartTag(it);
@@ -1134,7 +1140,7 @@ class Results {
   //----- hover card -----
 
   void drawCard() {
-    if (!showing() || scopeDrag) return;
+    if (!active() || scopeDrag) return;
     ResultItem it = itemUnderMouse();
     if (it == null) return;
     Component c = it.comp;
@@ -1277,7 +1283,7 @@ class Results {
 
   //keys for the time cursor, returns true if the key was used
   boolean handleKey(char k, int code) {
-    if (!showing() || !isTransient()) return false;
+    if (!active() || !isTransient()) return false;
     double span = view1 - view0;
     if (k == ' ') {
       togglePlay();

@@ -156,7 +156,7 @@ void keyBadge(String label, float xRight, float y, boolean light) {
 
 class Sidebar {
   Component[] samples = new Component[PART_TYPES.length];//one of each part for the pictures on the add buttons
-  String[] toggleNames = {"Grid", "Nodes", "Part values", "Crosshair", "Results panel"};
+  String[] toggleNames = {"Grid", "Nodes", "Part values", "Crosshair", "Results panel", "Results on parts"};
 
   //where everything goes (worked out again every frame from the window size)
   float[][] partRects = new float[PART_TYPES.length][];
@@ -212,7 +212,8 @@ class Sidebar {
     if (i == 1) return showJunction;
     if (i == 2) return showLabel;
     if (i == 3) return showCrosshair;
-    return results.showing();
+    if (i == 4) return results.showing();
+    return results.showTags();
   }
 
   boolean toggleEnabled(int i) {
@@ -224,7 +225,8 @@ class Sidebar {
     else if (i == 1) showJunction = !showJunction;
     else if (i == 2) showLabel = !showLabel;
     else if (i == 3) showCrosshair = !showCrosshair;
-    else results.hidden = !results.hidden;
+    else if (i == 4) results.hidden = !results.hidden;
+    else results.tagsHidden = !results.tagsHidden;
   }
 
   //the part being placed, moved or drawn decides what the controls list shows: {title, "1" if active, then key, description pairs}
@@ -244,7 +246,7 @@ class Sidebar {
     ArrayList<String> l = new ArrayList<String>();
     l.add("CONTROLS");
     l.add("");
-    if (results.showing() && results.isTransient()) {
+    if (results.active() && results.isTransient()) {
       String[] r = {"Space", "play / pause", "Arrows", "step the time", "Home  End", "start / end", "T", "go to a time",
         "V / C", "find a voltage / current", "F", "fit the plots"};
       for (String s : r) l.add(s);

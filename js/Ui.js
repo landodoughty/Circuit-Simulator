@@ -155,6 +155,7 @@ class Sidebar {
       ["Part values", () => showLabel, () => (showLabel = !showLabel), true],
       ["Crosshair", () => showCrosshair, () => (showCrosshair = !showCrosshair), true],
       ["Results panel", () => results.showing, () => (results.hidden = !results.hidden), results.active],
+      ["Results on parts", () => results.showTags, () => (results.tagsHidden = !results.tagsHidden), results.active],
     ];
     for (const [label, get, toggle, enabled] of toggles) {
       L.toggles.push({ label, get, toggle, enabled, x: 6, y, w: W - 12, h: 24 });
@@ -196,7 +197,7 @@ class Sidebar {
       };
     }
     const lines = [];
-    if (results.showing && results.transient) {
+    if (results.active && results.transient) {
       lines.push(["Space", "play / pause"], ["← →  ↑ ↓", "step the time"], ["Home  End", "start / end"],
         ["T", "go to a time"], ["V / C", "find a voltage / current"], ["F", "fit the plots"]);
     }

@@ -693,7 +693,7 @@ class Circuit {
     }
 
     // components
-    const resultItem = results.showing ? results.itemUnderMouse() : null;
+    const resultItem = results.active ? results.itemUnderMouse() : null;
     for (const comp of this.components) {
       comp.drawComponent(comp === hover || comp === movingComp || (resultItem && resultItem.comp === comp));
       if (showLabel) comp.drawValue();
@@ -733,8 +733,8 @@ class CircuitNode {
     if (this.numConnections >= 2) fill(highlight ? HIGHLIGHT : 0);
     else noFill();
     circle(this.x, this.y, highlight ? 14 : 10);
-    // with results showing, the net tags show the letters instead
-    if (this.labelText && !results.showing) {
+    // with the result tags showing, the net tags show the letters instead
+    if (this.labelText && !results.showTags) {
       noStroke();
       fill(0);
       textSize(16);

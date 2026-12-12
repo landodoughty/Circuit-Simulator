@@ -839,7 +839,7 @@ class CircuitNode {
     }
     circle(x+accumX, y+accumY, 10);
     noFill();
-    if(labelNode && !results.showing()){//with results showing the net tags show the letters
+    if(labelNode && !results.showTags()){//with the result tags showing, the net tags show the letters
        text(label,x-10+accumX,y-10+accumY);
     }
   }
@@ -853,7 +853,7 @@ class CircuitNode {
     circle(x+accumX, y+accumY, 14);
     noFill();
     stroke(0);
-    if(labelNode && !results.showing()){
+    if(labelNode && !results.showTags()){
        fill(0);
        text(label,x-10+accumX,y-10+accumY);
        noFill();

@@ -19,7 +19,7 @@ Each `.js` file in [js/](js/) corresponds to the `.pde` file of the same name (`
 Everything you click is in the column on the left side of the screen, styled like the results panel:
 * **Add a part:** Source, Resistor, Capacitor and Inductor, each with a small picture of the part. Keys 1-4 do the same.
 * **Simulate** (or press 'S'). Under it is a note saying whether results are showing or the circuit has changed since the last run.
-* **Show:** tick boxes for the grid, nodes, part values, the crosshair and the results panel (greyed out until there are results), then the zoom level with -, + and Reset buttons.
+* **Show:** tick boxes for the grid, nodes, part values, the crosshair, the results panel and the results on the parts (the last two are greyed out until there are results), then the zoom level with -, + and Reset buttons.
 * **Controls:** the keys and clicks for whatever you are doing right now. It changes while you place a part, draw a wire or move something, and lists the time cursor keys when time-based results are showing.
 * **Reset circuit** at the bottom.
 
@@ -56,7 +56,7 @@ Click Simulate or press 'S'. Anything half done is finished first (a wire being 
 After simulating, the results are shown in three places:
 * **On the circuit.** Every part gets a name (V1, R1, C1, L1...) and a tag with its voltage and current, with an arrow showing which way the current flows. Every node gets a tag with its voltage relative to ground (node A, the - side of the first source). Wires are colored by voltage: gray at 0 V, red for positive, blue for negative.
 * **Hover card.** Hovering over a part shows its voltage, current and power. For a source the power is what it delivers; for everything else it is what the part absorbs. In a time based circuit the card also shows the minimum, maximum and RMS of the voltage and current over the whole simulation.
-* **Results panel** at the bottom of the screen, to the right of the side column. Hide folds it down to its header, X closes it, and the "Results panel" tick box in the side column brings back the panel and the tags on the circuit.
+* **Results panel** at the bottom of the screen, to the right of the side column. Hide folds it down to its header, X closes it, and the "Results panel" tick box in the side column brings it back. The "Results on parts" tick box hides or shows the voltage/current tags on the parts and nodes separately, so you can have the panel without the tags, the tags without the panel, or neither. Wires stay colored by voltage, and the hover card and time cursor keys keep working, whichever is hidden.
   * DC circuits: a table of every part's voltage, current and power, a power balance (what the sources deliver against what the parts absorb), and a list of node voltages. Hovering over a row highlights that part on the circuit.
   * Time based circuits: a list of parts and a scope with two plots, voltage on top and current below. Tick a part in the list to plot it in its own color (capacitors and inductors start ticked); hovering over any part, on the circuit or in the list, adds it to the plots as a gray line until you move away. The vertical line is the **time cursor**. Everything on the circuit, in the list and in the hover card shows the values at the cursor time, so moving the cursor animates the whole circuit. The cursor starts at the end of the simulation.
 
