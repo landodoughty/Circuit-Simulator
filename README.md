@@ -21,6 +21,12 @@ Place components by pressing their button and providing the value you want that 
 **Connecting Components**
 Placed components will have empty circles on their ends, representing each node. You can connect components by placing two component so that their ends/circles line up. Alternatively, you can click on one node and draw a line to another to connect it, clicking to terminate the line. Pressing escape will terminate the current line being drawn and pressing enter will cut it off to the most recent point.
 
+**Moving, Editing, and Deleting**
+Hovering over a placed component or wire highlights it in blue. Click it to pick it up and click again to drop it, or drag it with the mouse held down. While moving a component you can press 'R' to rotate it, and any wires connected to it will follow and reroute themselves. Clicking a wire moves the segment you clicked, keeping both of its ends connected. Pressing escape while moving something puts it back where it was. To start a new wire from a component, click on its node (the circle at its end).
+* Change a component's value by hovering over it and pressing 'E' - the input box starts with the current value. For capacitors and inductors it will then ask for the starting voltage/current.
+* Delete a component or wire by hovering over it and pressing Delete or Backspace.
+Changing the circuit clears the previous simulation results, so press 'S' again to re-simulate.
+
 **Simulating the circuit**
 To simulate the circuit, press 'S'. If your circuit is purely resistive(contains only batteries and resistors), the circuit will immediately simulate, and by hovering your cursor over any resistor, you can determine the voltage, current, and power of that resistor. If your circuit contains time based components(capacitors and inductors), a pop up will appear asking you to input how long yo simulate for. Once you have filled this in, it will ask for the time increment of the simulation. Do not worry too much about getting these values perfect on the first try, as you can always re-simulate by pressing 'S'. Generally, starting out with a time increment of 0.001 is a good idea, but keep in mind there is a limit to how many datapoints the simulation will collect so if you try to have very small increments over a long simulation period it will likely cut short. Once again, hovering over a component will show its values, this time in graph form.
 

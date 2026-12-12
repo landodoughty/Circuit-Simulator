@@ -14,8 +14,10 @@ let offsetY = 0;
 let statusMessage = "";
 let statusTime = 0;
 
-const HELP_TEXT =
-  "S: simulate · R: rotate · Esc: cancel · Enter: end wire · Right-click: add node · Middle-drag: pan · Hover + T/V/C: find values";
+const HELP_TEXT = [
+  "S: simulate · R: rotate · Esc: cancel · Enter: end wire · Right-click: add node · Middle-drag: pan",
+  "Click or drag a part/wire: move it · Hover + E: edit value · Hover + Delete: delete · Hover + T/V/C: find values",
+];
 
 function setStatus(msg) {
   statusMessage = msg;
@@ -53,7 +55,8 @@ function draw() {
     fill(120);
     textSize(13);
     textAlign(CENTER, CENTER);
-    text(HELP_TEXT, width / 2, 14);
+    text(HELP_TEXT[0], width / 2, 12);
+    text(HELP_TEXT[1], width / 2, 28);
   }
 
   if (statusMessage && millis() - statusTime < 4000) {
@@ -180,6 +183,7 @@ function mousePressed() {
 }
 
 function mouseReleased() {
+  if (mouseButton === LEFT) circuit.handleMouseReleased();
   if (mouseButton === CENTER && dragging) {
     // lock to grid when released
     dragging = false;
@@ -205,7 +209,14 @@ function keyPressed() {
   }
   if (keyIsDown(CONTROL) || keyIsDown(91) || keyIsDown(93)) return; // leave browser shortcuts alone
 
+  if (keyCode === DELETE || keyCode === BACKSPACE) {
+    return circuit.deleteHovered() ? false : undefined;
+  }
+
   const k = key.toLowerCase();
+  if (k === "e") {
+    return circuit.editHovered() ? false : undefined;
+  }
   if (k === "s") {
     startSimulation();
     return false;

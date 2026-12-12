@@ -25,6 +25,12 @@ class PopupInputBox {
     result = Float.NaN;
   }
 
+  //pop up with some text already typed in (used to show the current value when editing)
+  void popUp(String initialText) {
+    popUp();
+    inputText = initialText;
+  }
+
   void update() {
     if (isActive && ( lastTyped!=key || (millis()>50+lastTypedTime && key==BACKSPACE)||millis()>200+lastTypedTime)) {
       lastTyped = key;

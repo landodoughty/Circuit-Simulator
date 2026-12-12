@@ -23,6 +23,57 @@ function nodeKey(x, y) {
   return x + "," + y;
 }
 
+// color of a component or wire that the mouse would pick up
+const HIGHLIGHT = "#1f6fd1";
+
+// ----- wire point helpers -----
+
+function copyPoints(pts) {
+  return pts.map((p) => ({ x: p.x, y: p.y }));
+}
+
+// remove repeated points and corners that are not really corners
+function simplifyPoints(pts) {
+  const dedup = [];
+  for (const p of pts) {
+    const last = dedup[dedup.length - 1];
+    if (last && last.x === p.x && last.y === p.y) continue;
+    dedup.push({ x: p.x, y: p.y });
+  }
+  if (dedup.length < 2) return dedup.length ? [dedup[0], { ...dedup[0] }] : copyPoints(pts);
+  const out = [dedup[0]];
+  for (let i = 1; i < dedup.length - 1; i++) {
+    const a = out[out.length - 1];
+    const b = dedup[i];
+    const n = dedup[i + 1];
+    if ((a.x === b.x && b.x === n.x) || (a.y === b.y && b.y === n.y)) continue;
+    out.push(b);
+  }
+  out.push(dedup[dedup.length - 1]);
+  return out;
+}
+
+// move one end of a wire to p, adding a corner so every segment stays horizontal or vertical
+function reroute(pts, atStart, p) {
+  const a = copyPoints(pts);
+  if (atStart) a.reverse();
+  const n = a.length;
+  if (n >= 2) {
+    const prev = a[n - 2];
+    const last = a[n - 1];
+    const wasHorizontal = prev.y === last.y && prev.x !== last.x;
+    a[n - 1] = { x: p.x, y: p.y };
+    if (prev.x !== p.x && prev.y !== p.y) {
+      a.splice(n - 1, 0, wasHorizontal ? { x: p.x, y: prev.y } : { x: prev.x, y: p.y });
+    }
+  } else if (n === 1) {
+    a[0] = { x: p.x, y: p.y };
+  }
+  const out = simplifyPoints(a);
+  if (atStart) out.reverse();
+  return out;
+}
+
 // mouse position in circuit coordinates (accounts for panning)
 function worldMouseX() {
   return mouseX - accumX;
@@ -49,7 +100,9 @@ class Circuit {
     this.components = [];
     this.nodes = new Map(); // keyed by grid position
     this.currentCurve = null;
-    this.placing = null; // component currently following the mouse
+    this.placing = null; // new component currently following the mouse
+    this.moveState = null; // existing component being moved
+    this.segDrag = null; // wire segment being moved
 
     this.buttons = COMPONENT_TYPES.map((label) => new Button(label));
     this.toggleButtons = [
@@ -69,9 +122,20 @@ class Circuit {
 
   update() {
     if (this.placing) this.placing.followMouse();
+    if (this.moveState || this.segDrag) this.updateMove();
   }
 
   handleMousePressed() {
+    // drop whatever is being moved
+    if (this.moveState) {
+      this.dropComponent();
+      return;
+    }
+    if (this.segDrag) {
+      this.dropSegment();
+      return;
+    }
+
     // toggle buttons
     if (mouseButton === LEFT) {
       for (const b of this.toggleButtons) {
@@ -101,6 +165,16 @@ class Circuit {
 
     const wx = worldMouseX();
     const wy = worldMouseY();
+
+    // pick up the component or wire under the mouse (clicking a node still starts a wire)
+    if (mouseButton === LEFT && this.isIdle() && !this.nodeAtMouse()) {
+      const comp = this.componentAtMouse();
+      if (comp) {
+        this.pickUp(comp);
+        return;
+      }
+      if (this.grabSegment()) return;
+    }
 
     if (mouseButton === LEFT) {
       const cc = this.currentCurve;
@@ -163,9 +237,13 @@ class Circuit {
 
   rotatePlacing() {
     if (this.placing) this.placing.rotation += 90;
+    if (this.moveState) this.moveState.comp.rotation += 90;
   }
 
   handleEscape() {
+    // put back whatever is being moved
+    if (this.cancelMove()) return;
+
     // delete component being placed
     if (this.placing) {
       this.components.splice(this.components.indexOf(this.placing), 1);
@@ -202,6 +280,233 @@ class Circuit {
       this.nodes.delete(k);
     }
     this.currentCurve = null;
+  }
+
+  // ----- moving, editing and deleting existing components and wires -----
+
+  // true when nothing else is in progress, so the mouse can pick things up
+  isIdle() {
+    return (
+      !activePopup && !this.placing && !this.moveState && !this.segDrag &&
+      !(this.currentCurve && this.currentCurve.active)
+    );
+  }
+
+  nodeAtMouse() {
+    return this.nodes.get(nodeKey(snap(worldMouseX()), snap(worldMouseY())));
+  }
+
+  componentAtMouse() {
+    for (const comp of this.components) {
+      if (!comp.beingPlaced && comp.isHovered()) return comp;
+    }
+    return null;
+  }
+
+  // the finished wire under the mouse and the index of the segment hit
+  wireAtMouse() {
+    const wx = worldMouseX();
+    const wy = worldMouseY();
+    for (const curve of this.curves) {
+      if (curve.active) continue;
+      const i = curve.segmentAt(wx, wy);
+      if (i >= 0) return { curve, i };
+    }
+    return null;
+  }
+
+  // what a click would pick up right now (for highlighting)
+  hoverTarget() {
+    if (!this.isIdle() || this.nodeAtMouse()) return null;
+    const comp = this.componentAtMouse();
+    if (comp) return comp;
+    const wire = this.wireAtMouse();
+    return wire ? wire.curve : null;
+  }
+
+  // start moving a component; wires attached only to it follow along
+  pickUp(comp) {
+    const gx = snap(worldMouseX());
+    const gy = snap(worldMouseY());
+    const wires = [];
+    [comp.node1, comp.node2].forEach((node, endIndex) => {
+      const shared = this.components.some(
+        (other) => other !== comp && !other.beingPlaced && (other.node1 === node || other.node2 === node)
+      );
+      if (shared) return; // stays connected to the other component instead
+      for (const curve of this.curves) {
+        if (curve.active) continue;
+        if (curve.start === node) wires.push({ curve, atStart: true, endIndex, saved: copyPoints(curve.points) });
+        if (curve.end === node) wires.push({ curve, atStart: false, endIndex, saved: copyPoints(curve.points) });
+      }
+    });
+    this.moveState = {
+      comp, wires,
+      origX: comp.x, origY: comp.y, origRotation: comp.rotation,
+      offX: comp.x - gx, offY: comp.y - gy,
+      pressX: gx, pressY: gy, moved: false,
+    };
+  }
+
+  // start moving the wire segment under the mouse
+  grabSegment() {
+    const hit = this.wireAtMouse();
+    if (!hit) return false;
+    const curve = hit.curve;
+    const saved = copyPoints(curve.points);
+    curve.points = simplifyPoints(curve.points);
+    let i = curve.segmentAt(worldMouseX(), worldMouseY());
+    if (i < 0) {
+      curve.points = saved;
+      return false;
+    }
+    const pts = curve.points;
+    const horizontal = pts[i].y === pts[i + 1].y;
+    // keep the wire's ends on their nodes by adding a new corner when an end segment moves
+    if (i === 0) {
+      pts.unshift({ ...pts[0] });
+      i++;
+    }
+    if (i + 1 === pts.length - 1) pts.push({ ...pts[pts.length - 1] });
+    const gx = snap(worldMouseX());
+    const gy = snap(worldMouseY());
+    this.segDrag = { curve, i, horizontal, saved, pressX: gx, pressY: gy, moved: false };
+    return true;
+  }
+
+  // follow the mouse while moving
+  updateMove() {
+    const gx = snap(worldMouseX());
+    const gy = snap(worldMouseY());
+    const state = this.moveState || this.segDrag;
+    if (gx !== state.pressX || gy !== state.pressY) state.moved = true;
+
+    if (this.moveState) {
+      const { comp, wires } = this.moveState;
+      comp.x = gx + this.moveState.offX;
+      comp.y = gy + this.moveState.offY;
+      const ends = comp.endPoints();
+      for (const w of wires) w.curve.points = copyPoints(w.saved);
+      for (const w of wires) w.curve.points = reroute(w.curve.points, w.atStart, ends[w.endIndex]);
+    } else {
+      const { curve, i, horizontal } = this.segDrag;
+      const pts = curve.points;
+      if (horizontal) pts[i].y = pts[i + 1].y = gy;
+      else pts[i].x = pts[i + 1].x = gx;
+    }
+  }
+
+  // dropping after a drag (mouse held down while moving)
+  handleMouseReleased() {
+    if (this.moveState && this.moveState.moved) this.dropComponent();
+    else if (this.segDrag && this.segDrag.moved) this.dropSegment();
+  }
+
+  dropComponent() {
+    const { comp, wires } = this.moveState;
+    this.moveState = null;
+    const oldNodes = [comp.node1, comp.node2];
+    const newNodes = comp.endPoints().map((p) => this.addNode(p.x, p.y));
+    comp.node1 = newNodes[0];
+    comp.node2 = newNodes[1];
+    // move attached wires over to the new nodes
+    for (const w of wires) {
+      const newNode = newNodes[w.endIndex];
+      if (w.atStart) w.curve.start = newNode;
+      else w.curve.end = newNode;
+      newNode.numConnections++;
+      oldNodes[w.endIndex].numConnections--;
+    }
+    for (const node of oldNodes) node.numConnections--;
+    for (const node of oldNodes) this.removeIfOrphan(node);
+    this.invalidateResults();
+  }
+
+  dropSegment() {
+    this.segDrag.curve.points = simplifyPoints(this.segDrag.curve.points);
+    this.segDrag = null;
+  }
+
+  // put back whatever is being moved; returns true if something was
+  cancelMove() {
+    if (this.moveState) {
+      const s = this.moveState;
+      s.comp.x = s.origX;
+      s.comp.y = s.origY;
+      s.comp.rotation = s.origRotation;
+      for (const w of s.wires) w.curve.points = copyPoints(w.saved);
+      this.moveState = null;
+      return true;
+    }
+    if (this.segDrag) {
+      this.segDrag.curve.points = this.segDrag.saved;
+      this.segDrag = null;
+      return true;
+    }
+    return false;
+  }
+
+  // change the value of the component under the mouse
+  editHovered() {
+    if (!this.isIdle()) return false;
+    const comp = this.componentAtMouse();
+    if (!comp || UNVALUED_TYPES.includes(comp.type)) return false;
+    askNumber(`Type New ${comp.type} Value`, UNITS[comp.type] || "", (value) => {
+      comp.value = value;
+      this.invalidateResults();
+      if (comp.type === "Capacitor" || comp.type === "Inductor") {
+        const prompt = comp.type === "Capacitor" ? "Type New Starting Voltage" : "Type New Starting Current";
+        askNumber(prompt, START_UNITS[comp.type], (start) => {
+          comp.startingValue = start;
+          this.invalidateResults();
+        }, null, String(comp.startingValue));
+      }
+    }, null, String(comp.value));
+    return true;
+  }
+
+  // delete the component or wire under the mouse
+  deleteHovered() {
+    const target = this.hoverTarget();
+    if (target instanceof Component) this.deleteComponent(target);
+    else if (target instanceof Curve) this.deleteWire(target);
+    return target !== null;
+  }
+
+  deleteComponent(comp) {
+    this.components.splice(this.components.indexOf(comp), 1);
+    for (const node of [comp.node1, comp.node2]) {
+      node.numConnections--;
+      this.removeIfOrphan(node);
+    }
+    this.invalidateResults();
+  }
+
+  deleteWire(curve) {
+    this.curves.splice(this.curves.indexOf(curve), 1);
+    if (this.currentCurve === curve) this.currentCurve = null;
+    for (const node of [curve.start, curve.end]) {
+      if (!node) continue;
+      node.numConnections--;
+      this.removeIfOrphan(node);
+    }
+    this.invalidateResults();
+  }
+
+  removeIfOrphan(node) {
+    const k = nodeKey(node.x, node.y);
+    if (node.numConnections < 1 && !node.permanent && this.nodes.get(k) === node) {
+      this.nodes.delete(k);
+    }
+  }
+
+  // the circuit changed, so old simulation results no longer apply
+  invalidateResults() {
+    for (const comp of this.components) {
+      comp.simulated = false;
+      comp.simulatedTransient = false;
+      comp.valFound = false;
+    }
   }
 
   // the simulated component under the mouse, if any
@@ -250,13 +555,20 @@ class Circuit {
 
     strokeWeight(2);
 
+    // whatever would be picked up, or is being moved, is drawn highlighted
+    const hover = this.hoverTarget();
+    const movingComp = this.moveState ? this.moveState.comp : null;
+    const movingCurve = this.segDrag ? this.segDrag.curve : null;
+
     // connections
-    stroke(50);
-    for (const curve of this.curves) curve.drawCurve();
+    for (const curve of this.curves) {
+      stroke(curve === hover || curve === movingCurve ? HIGHLIGHT : 50);
+      curve.drawCurve();
+    }
 
     // components
     for (const comp of this.components) {
-      comp.drawComponent();
+      comp.drawComponent(comp === hover || comp === movingComp);
       if (showLabel) comp.drawValue();
     }
 
@@ -391,6 +703,22 @@ class Curve {
     // remove the two preview points
     if (this.active) this.points.length -= 2;
   }
+
+  // index of the segment within 5 pixels of (x, y), or -1
+  segmentAt(x, y) {
+    const pts = this.points;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      if (a.x === b.x && a.y === b.y) continue;
+      if (a.y === b.y) {
+        if (Math.abs(y - a.y) <= 5 && x >= Math.min(a.x, b.x) - 5 && x <= Math.max(a.x, b.x) + 5) return i;
+      } else if (a.x === b.x) {
+        if (Math.abs(x - a.x) <= 5 && y >= Math.min(a.y, b.y) - 5 && y <= Math.max(a.y, b.y) + 5) return i;
+      }
+    }
+    return -1;
+  }
 }
 
 //----------------------------------------------------------------------------------------------------
@@ -428,24 +756,22 @@ class Component {
     this.y = snap(worldMouseY());
   }
 
+  // positions of node1 and node2 for the current position and rotation
+  endPoints() {
+    const r = ((this.rotation % 360) + 360) % 360;
+    const { x, y } = this;
+    if (r === 0) return [{ x: x + 50, y }, { x: x - 50, y }];
+    if (r === 90) return [{ x, y: y + 50 }, { x, y: y - 50 }];
+    if (r === 180) return [{ x: x - 50, y }, { x: x + 50, y }];
+    return [{ x, y: y - 50 }, { x, y: y + 50 }];
+  }
+
   // place and add nodes at both ends
   place() {
     this.beingPlaced = false;
-    const r = ((this.rotation % 360) + 360) % 360;
-    const { x, y } = this;
-    if (r === 0) {
-      this.node1 = circuit.addNode(x + 50, y);
-      this.node2 = circuit.addNode(x - 50, y);
-    } else if (r === 90) {
-      this.node1 = circuit.addNode(x, y + 50);
-      this.node2 = circuit.addNode(x, y - 50);
-    } else if (r === 180) {
-      this.node1 = circuit.addNode(x - 50, y);
-      this.node2 = circuit.addNode(x + 50, y);
-    } else {
-      this.node1 = circuit.addNode(x, y - 50);
-      this.node2 = circuit.addNode(x, y + 50);
-    }
+    const [p1, p2] = this.endPoints();
+    this.node1 = circuit.addNode(p1.x, p1.y);
+    this.node2 = circuit.addNode(p2.x, p2.y);
   }
 
   isHovered() {
@@ -528,11 +854,11 @@ class Component {
   }
 
   // draw the component symbol, rotated around its center
-  drawComponent() {
+  drawComponent(highlight) {
     push();
     translate(this.x + accumX, this.y + accumY);
     rotate(radians(this.rotation));
-    stroke(0);
+    stroke(highlight ? HIGHLIGHT : 0);
     strokeWeight(2);
     noFill();
 
