@@ -156,6 +156,7 @@ class Circuit {
 
   // remove every component, wire and node, and go back to the starting view
   reset() {
+    results.probeSpecs = []; // nothing left to measure
     this.curves = [];
     this.components = [];
     this.nodes.clear();

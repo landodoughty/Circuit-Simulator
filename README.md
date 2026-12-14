@@ -72,6 +72,8 @@ After simulating, the results are shown in three places:
   * DC circuits: a table of every part's voltage, current and power, a power balance (what the sources deliver against what the parts absorb), and a list of node voltages. Hovering over a row highlights that part on the circuit.
   * Time based circuits: a list of parts and a scope with two plots, voltage on top and current below. Tick a part in the list to plot it in its own color (every part whose voltage or current changes over time starts ticked); hovering over any part, on the circuit or in the list, adds it to the plots as a gray line until you move away. The vertical line is the **time cursor**. Everything on the circuit, in the list and in the hover card shows the values at the cursor time, so moving the cursor animates the whole circuit. The cursor starts at the end of the simulation.
 
+**Measuring between any two nodes:** press 'M' or click "+ Measure" in the results panel's header, then pick a node and the node to subtract from it (the dialog shows what it reads right away). For example C minus A is node C's voltage to ground, and C minus B is the voltage from B up to C. It becomes a row called C-B in the results: in the DC table, or in the time based list, ticked and plotted on the voltage plot like a part (its voltage keeps its sign). 'V' can search it like a part's voltage. The ✕ on the row removes it. Measurements are kept, by node letters, when you simulate again, as long as those nodes still exist; Reset circuit clears them.
+
 Time cursor controls (time based circuits):
 * Click or drag in the plots to move the cursor.
 * Space plays through the visible time span (in about 6 seconds), and pressing it again pauses.

@@ -50,6 +50,7 @@ class Circuit {
 
   //remove everything and put the view back to normal
   void clearAll() {
+    results.probeSpecs.clear();//nothing left to measure
     curves.clear();
     components.clear();
     nodes.clear();

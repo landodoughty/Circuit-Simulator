@@ -144,6 +144,8 @@ void dialogDone(Dialog d) {
     results.applyBox("time", d.value("t"));
   } else if (d.purpose.equals("findV") || d.purpose.equals("findC")) {
     results.applyBox(d.purpose, d.value("x"));
+  } else if (d.purpose.equals("measure")) {
+    results.addProbe(results.measureNames[d.field("a").pick], results.measureNames[d.field("b").pick]);
   }
 }
 

@@ -496,12 +496,13 @@ class DialogField {
   String unit = "";
   String text = "";
   String example = "Examples: 4.7k, 10u, 2.2n, 1e-3";
-  String check;//"positive", "nonnegative", "percent", "step" or "time" (see Dialog.errorOf), or null
+  String check;//"positive", "nonnegative", "percent", "step", "time"... (see Dialog.errorOf), or null
   boolean choice = false;
   String showKey;//only shown when the choice with this key...
   int showFrom = 0;//...has this option or one after it picked
   String[] options;
   int pick = 0;
+  float minWidth = 0;//narrowest a choice's button may get before they wrap onto more rows (0: never wrap)
 
   void showWith(String key, int from) {
     showKey = key;
@@ -597,7 +598,11 @@ class Dialog {
 
   //error text for a box, or null
   String errorOf(DialogField f) {
-    if (f.choice || !visible(f)) return null;
+    if (!visible(f)) return null;
+    if (f.choice) {
+      if ("differentFromA".equals(f.check) && f.pick == field("a").pick) return "Pick a different node from the first";
+      return null;
+    }
     if (f.text.trim().length() == 0) return tried ? "Type a value" : null;
     float v = parseValue(f.text);
     if (Float.isNaN(v) || Float.isInfinite(v)) return "Not a number (examples: 4.7k, 10u, 1e-3)";
@@ -716,6 +721,7 @@ class Dialog {
   }
 
   String summaryText() {
+    if ("measure".equals(purpose)) return results.measureSummary(this);
     if ("sim".equals(purpose)) {
       String s = "";
       float len = value("len");
@@ -760,12 +766,15 @@ class Dialog {
       if (f.choice) {
         int n = f.options.length;
         float gap = 6;
-        float sw = (w - 28 - gap * (n - 1)) / n;
+        //as many to a row as fit (all of them, unless the field says how narrow they may get)
+        int perRow = f.minWidth > 0 ? max(1, min(n, floor((w - 28 + gap) / (f.minWidth + gap)))) : n;
+        int lines = (n + perRow - 1) / perRow;
+        float sw = (w - 28 - gap * (perRow - 1)) / perRow;
         float sh = f.key.equals("wave") ? 50 : 32;//choices with pictures are taller
-        f.box = new float[] {x + 14, yy, w - 28, sh};
+        f.box = new float[] {x + 14, yy, w - 28, lines * sh + (lines - 1) * gap};
         f.segs = new float[n][];
-        for (int k = 0; k < n; k++) f.segs[k] = new float[] {x + 14 + k * (sw + gap), yy, sw, sh};
-        yy += sh + 14;
+        for (int k = 0; k < n; k++) f.segs[k] = new float[] {x + 14 + (k % perRow) * (sw + gap), yy + (k / perRow) * (sh + gap), sw, sh};
+        yy += f.box[3] + 14;
       } else {
         f.box = new float[] {x + 14, yy, w - 28, 30};
         yy += 30;
@@ -950,12 +959,19 @@ class Dialog {
   }
 
   void drawChoice(DialogField f, boolean focused) {
-    if (focused) {
+    String err = tried ? errorOf(f) : null;
+    if (err != null) {
+      noStroke();
+      fill(200, 40, 40);
+      textSize(11);
+      textAlign(RIGHT, CENTER);
+      text(err, f.box[0] + f.box[2], f.labelY - 1);
+    } else if (focused) {
       noStroke();
       fill(140);
       textSize(11);
       textAlign(RIGHT, CENTER);
-      text("1-" + f.options.length + " or Left/Right to pick", f.box[0] + f.box[2], f.labelY - 1);
+      text((f.options.length > 9 ? "" : "1-" + f.options.length + " or ") + "Left/Right to pick", f.box[0] + f.box[2], f.labelY - 1);
     }
     for (int k = 0; k < f.segs.length; k++) {
       float[] s = f.segs[k];
@@ -982,7 +998,7 @@ class Dialog {
       fill(on ? 20 : 70);
       textSize(11);
       textAlign(CENTER, CENTER);
-      text((k + 1) + " " + f.options[k], s[0] + s[2] / 2, s[1] + (pictures ? 37 : s[3] / 2 - 1));
+      text((f.options.length > 9 ? "" : (k + 1) + " ") + f.options[k], s[0] + s[2] / 2, s[1] + (pictures ? 37 : s[3] / 2 - 1));
     }
   }
 }

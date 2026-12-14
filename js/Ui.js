@@ -444,7 +444,8 @@ class Sidebar {
 //
 // opts: title, fields, submitLabel, danger, message, hint, summary(values) -> text, onSubmit(values, dialog), onCancel
 // a field: { key, label (text or function of the dialog), unit, value (starting text), check(v, values) -> error text,
-//            visible(dialog) -> bool, kind: "choice" with options and choice (index) }
+//            visible(dialog) -> bool, kind: "choice" with options and choice (index), and minWidth: the
+//            narrowest a choice's button may get before they wrap onto more rows }
 
 class Dialog {
   constructor(opts) {
@@ -514,7 +515,8 @@ class Dialog {
 
   // error text for a box, or null
   errorOf(f, vals) {
-    if (f.kind === "choice" || !this.isVisible(f)) return null;
+    if (!this.isVisible(f)) return null;
+    if (f.kind === "choice") return f.check ? f.check(f.choice, vals) || null : null;
     if (f.text.trim() === "") return this.tried ? "Type a value" : null;
     const v = parseValue(f.text);
     if (!Number.isFinite(v)) return "Not a number (examples: 4.7k, 10u, 1e-3)";
@@ -636,11 +638,16 @@ class Dialog {
       if (f.kind === "choice") {
         const n = f.options.length;
         const gap = 6;
-        const sw = (W - 28 - gap * (n - 1)) / n;
+        // as many to a row as fit (all of them, unless the field says how narrow they may get)
+        const perRow = f.minWidth ? Math.max(1, Math.min(n, Math.floor((W - 28 + gap) / (f.minWidth + gap)))) : n;
+        const lines = Math.ceil(n / perRow);
+        const sw = (W - 28 - gap * (perRow - 1)) / perRow;
         const sh = f.glyph ? 50 : 32; // choices with pictures are taller
-        row.box = { x: x + 14, y: yy, w: W - 28, h: sh };
-        row.segs = f.options.map((_, k) => ({ x: x + 14 + k * (sw + gap), y: yy, w: sw, h: sh }));
-        yy += sh + 14;
+        row.box = { x: x + 14, y: yy, w: W - 28, h: lines * sh + (lines - 1) * gap };
+        row.segs = f.options.map((_, k) => ({
+          x: x + 14 + (k % perRow) * (sw + gap), y: yy + Math.floor(k / perRow) * (sh + gap), w: sw, h: sh,
+        }));
+        yy += row.box.h + 14;
       } else {
         row.box = { x: x + 14, y: yy, w: W - 28, h: 30 };
         yy += 30;
@@ -825,12 +832,19 @@ class Dialog {
 
   drawChoice(row, focused) {
     const f = row.f;
-    if (focused) {
+    const err = this.tried ? this.errorOf(f, this.values()) : null;
+    if (err) {
+      noStroke();
+      fill(200, 40, 40);
+      textSize(11);
+      textAlign(RIGHT, CENTER);
+      text(err, row.box.x + row.box.w, row.labelY);
+    } else if (focused) {
       noStroke();
       fill(140);
       textSize(11);
       textAlign(RIGHT, CENTER);
-      text(`1–${f.options.length} or ← → to pick`, row.box.x + row.box.w, row.labelY);
+      text(`${f.options.length > 9 ? "← →" : `1–${f.options.length} or ← →`} to pick`, row.box.x + row.box.w, row.labelY);
     }
     row.segs.forEach((s, k) => {
       const on = f.choice === k;
@@ -856,7 +870,7 @@ class Dialog {
       fill(on ? 20 : 70);
       textSize(11);
       textAlign(CENTER, CENTER);
-      text(`${k + 1} ${f.options[k]}`, s.x + s.w / 2, pts ? s.y + 38 : s.y + s.h / 2);
+      text(f.options.length > 9 ? f.options[k] : `${k + 1} ${f.options[k]}`, s.x + s.w / 2, pts ? s.y + 38 : s.y + s.h / 2);
     });
   }
 }

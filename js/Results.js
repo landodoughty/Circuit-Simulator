@@ -11,6 +11,10 @@
 //    positive current flows through the part from its first node to its second (power = absorbed)
 //  * sources: voltage is + side minus - side, and positive current flows out of the + side
 //    (power = delivered)
+//
+// You can also measure the voltage between any two nodes (M, or "+ Measure" in the panel's header).
+// Each one is a "probe" row in the list (C−A: node C minus node A) with a voltage and no current, and
+// is kept, by node names, for the next simulation.
 const TRACE_COLORS = ["#1f6fd1", "#e8590c", "#2b8a3e", "#c2255c", "#7048e8", "#0b7285", "#a07d00", "#5c3d2e"];
 const CURRENT_COLOR = "#0b7285";
 const RESULTS_HEADER_H = 30;
@@ -104,12 +108,14 @@ class Results {
     this.hidden = false; // "Results panel" toggle in the side column
     this.tagsHidden = false; // "Results on parts" toggle: the voltage/current tags on the circuit
     this.collapsed = false; // panel folded down to its header
+    this.probeSpecs = []; // voltages measured between two nodes: { a, b, selected } (node names)
     this.clear();
   }
 
   clear() {
     this.kind = null; // null, "dc" or "transient"
     this.items = []; // one per simulated part
+    this.probes = []; // one per measured voltage that has both its nodes in these results
     this.byComp = new Map();
     this.nets = [];
     this.times = null;
@@ -205,12 +211,84 @@ class Results {
       const start = changing.length ? changing : this.items.filter((it) => it.isSource).slice(0, 1);
       for (const it of start) this.select(it, true);
     }
+    this.buildProbes();
+  }
+
+  // ----- measured voltages between two nodes -----
+
+  netNamed(name) {
+    return this.nets.find((n) => n.name === name && (n.at || n.index === 0)) || null;
+  }
+
+  // the probe rows for these results, from the ones asked for (dropping any whose nodes are gone)
+  buildProbes() {
+    this.probes = [];
+    this.probeSpecs = this.probeSpecs.filter((sp) => this.netNamed(sp.a) && this.netNamed(sp.b));
+    for (const sp of this.probeSpecs) {
+      const a = this.netNamed(sp.a).v;
+      const b = this.netNamed(sp.b).v;
+      const v = new Float64Array(a.length);
+      for (let k = 0; k < v.length; k++) v[k] = a[k] - b[k];
+      const p = { spec: sp, isProbe: true, name: `${sp.a}−${sp.b}`, v, i: null, selected: false, color: null, cache: null, stats: null };
+      this.probes.push(p);
+      if (sp.selected) this.select(p, true);
+    }
+  }
+
+  // parts, then measured voltages: the rows of the list
+  get rows() {
+    return this.items.concat(this.probes);
+  }
+
+  addProbe(a, b) {
+    const sp = { a, b, selected: true };
+    this.probeSpecs.push(sp);
+    this.buildProbes();
+    this.focusItem = this.probes[this.probes.length - 1];
+  }
+
+  removeProbe(p) {
+    this.probeSpecs = this.probeSpecs.filter((sp) => sp !== p.spec);
+    if (this.hoverItem === p) this.hoverItem = null;
+    if (this.focusItem === p) this.focusItem = null;
+    this.buildProbes();
+  }
+
+  // dialog to pick the two nodes
+  openMeasure() {
+    const nets = this.nets.filter((n) => n.at || n.index === 0);
+    if (nets.length < 2) {
+      setStatus("There is only one node to measure");
+      return;
+    }
+    const names = nets.map((n) => n.name);
+    const valueNow = (vals) => {
+      const a = nets[vals.a];
+      const b = nets[vals.b];
+      return this.valueAt(a.v) - this.valueAt(b.v);
+    };
+    openDialog({
+      title: "Measure the voltage between two nodes",
+      submitLabel: "Measure",
+      hint: "A is ground",
+      fields: [
+        { key: "a", kind: "choice", label: "Voltage of node", options: names, choice: Math.min(1, names.length - 1), minWidth: 40 },
+        {
+          key: "b", kind: "choice", label: "Minus node", options: names, choice: 0, minWidth: 40,
+          check: (v, vals) => (v === vals.a ? "Pick a different node from the first" : null),
+        },
+      ],
+      summary: (vals) => (vals.a === vals.b ? null :
+        `${names[vals.a]}−${names[vals.b]} is ${eng(valueNow(vals), "V")}${this.transient ? ` at t = ${eng(this.t, "s")}` : ""}`),
+      onSubmit: (vals) => this.addProbe(names[vals.a], names[vals.b]),
+    });
   }
 
   select(item, on) {
     item.selected = on;
+    if (item.spec) item.spec.selected = on;
     if (on) {
-      const used = new Set(this.items.filter((it) => it.selected && it !== item).map((it) => it.color));
+      const used = new Set(this.rows.filter((it) => it.selected && it !== item).map((it) => it.color));
       item.color = TRACE_COLORS.find((c) => !used.has(c)) || TRACE_COLORS[0];
       this.focusItem = item;
     }
@@ -230,7 +308,7 @@ class Results {
       if (!item.statsCache.has(values)) item.statsCache.set(values, this.calcStats(values));
       return item.statsCache.get(values);
     }
-    if (!item.stats) item.stats = { v: this.calcStats(item.v), i: this.calcStats(item.i) };
+    if (!item.stats) item.stats = { v: this.calcStats(item.v), i: item.i ? this.calcStats(item.i) : null };
     return item.stats;
   }
 
@@ -255,7 +333,7 @@ class Results {
     const hovered = this.itemUnderMouse();
     if (hovered) return hovered;
     if (this.focusItem && this.focusItem.selected) return this.focusItem;
-    return this.items.find((it) => it.selected) || null;
+    return this.rows.find((it) => it.selected) || null;
   }
 
   // part under the mouse, on the circuit or in the list
@@ -485,7 +563,7 @@ class Results {
   panelHeight() {
     if (this.collapsed) return RESULTS_HEADER_H;
     if (this.transient) return Math.round(Math.min(340, Math.max(220, height * 0.4)));
-    const rows = Math.max(this.items.length + 2, this.nets.length + 1);
+    const rows = Math.max(this.rows.length + 2, this.nets.length + 1);
     return Math.round(Math.min(height * 0.45, RESULTS_HEADER_H + 34 + rows * 22 + 12));
   }
 
@@ -608,6 +686,7 @@ class Results {
     const by = top + 4;
     xr -= this.headerButton("✕", xr, by, () => { this.hidden = true; }) + 6;
     xr -= this.headerButton(this.collapsed ? "▴ Show" : "▾ Hide", xr, by, () => { this.collapsed = !this.collapsed; }) + 6;
+    if (!this.collapsed) xr -= this.headerButton("+ Measure", xr, by, () => this.openMeasure()) + 6;
     if (this.transient && !this.collapsed) {
       if (this.isZoomed()) xr -= this.headerButton("Fit", xr, by, () => this.setView(this.times[0], this.endT)) + 6;
       xr -= this.headerButton(this.playing ? "❚❚ Pause" : "▶ Play", xr, by, () => this.togglePlay()) + 6;
@@ -634,8 +713,9 @@ class Results {
     y += 22;
 
     const maxRows = Math.floor((height - y - 26) / 22);
-    this.listScroll = Math.max(0, Math.min(this.listScroll, this.items.length - maxRows));
-    const shown = this.items.slice(this.listScroll, this.listScroll + maxRows);
+    const all = this.rows;
+    this.listScroll = Math.max(0, Math.min(this.listScroll, all.length - maxRows));
+    const shown = all.slice(this.listScroll, this.listScroll + maxRows);
     let delivered = 0;
     let absorbed = 0;
     for (const it of this.items) {
@@ -652,6 +732,11 @@ class Results {
         noStroke();
         fill(228, 238, 252);
         rect(6, rowTop, cols.p + 114, 22, 4);
+      }
+      if (it.isProbe) {
+        this.drawProbeRow(it, y, cols.part, cols.value, cols.v, cols.p + 100, false);
+        y += 22;
+        continue;
       }
       const V = it.v[0];
       const I = it.i[0];
@@ -678,10 +763,10 @@ class Results {
       textSize(12);
       y += 22;
     }
-    if (this.items.length > maxRows) {
+    if (all.length > maxRows) {
       fill(120);
       textAlign(LEFT, CENTER);
-      text(`scroll for more (${this.items.length - maxRows} hidden)`, cols.part, y);
+      text(`scroll for more (${all.length - maxRows} hidden)`, cols.part, y);
       y += 22;
     }
     // power balance
@@ -718,6 +803,33 @@ class Results {
     }
   }
 
+  // a measured voltage's row: name, which nodes, its voltage (with its sign), and an ✕ to remove it
+  drawProbeRow(p, y, xName, xText, xV, xClose, inList) {
+    noStroke();
+    fill(20);
+    textAlign(LEFT, CENTER);
+    textStyle(BOLD);
+    textSize(12);
+    text(p.name, xName, y);
+    textStyle(NORMAL);
+    fill(110);
+    text(`${p.spec.a} minus ${p.spec.b}`, xText, y);
+    fill(20);
+    textAlign(RIGHT, CENTER);
+    text(eng(inList ? this.valueAt(p.v) : p.v[0], "V"), xV, y);
+    // remove button (its hit goes before the row's, so it wins)
+    const b = { x: xClose - 16, y: y - 9, w: 18, h: 18 };
+    const over = this.lmx() >= b.x && this.lmx() <= b.x + b.w && mouseY >= b.y && mouseY <= b.y + b.h;
+    if (over) {
+      fill(235, 200, 200);
+      rect(b.x, b.y, b.w, b.h, 4);
+    }
+    fill(over ? 160 : 140, over ? 30 : 140, over ? 30 : 140);
+    textAlign(CENTER, CENTER);
+    text("✕", b.x + b.w / 2, y);
+    this.hits.push({ ...b, action: () => this.removeProbe(p) });
+  }
+
   valueText(comp) {
     if (comp.def.valueText) return comp.def.valueText(comp);
     return eng(comp.value, comp.def.unit);
@@ -743,9 +855,10 @@ class Results {
     y += 22;
 
     const maxRows = Math.max(1, Math.floor((height - y + 8) / RESULTS_ROW_H));
-    this.listScroll = Math.max(0, Math.min(this.listScroll, this.items.length - maxRows));
+    const all = this.rows;
+    this.listScroll = Math.max(0, Math.min(this.listScroll, all.length - maxRows));
     const hoverComp = this.contains(mouseX, mouseY) ? null : this.itemUnderMouse();
-    for (const it of this.items.slice(this.listScroll, this.listScroll + maxRows)) {
+    for (const it of all.slice(this.listScroll, this.listScroll + maxRows)) {
       const rowTop = y - RESULTS_ROW_H / 2;
       const over = this.lmx() >= 0 && this.lmx() < lw && mouseY > rowTop && mouseY < rowTop + RESULTS_ROW_H;
       if (over) this.hoverItem = it;
@@ -765,6 +878,13 @@ class Results {
         line(15, y, 17.5, y + 3);
         line(17.5, y + 3, 21.5, y - 3);
       }
+      if (it.isProbe) {
+        this.drawProbeRow(it, y, 32, 72, colV, colI + 2, true);
+        const row = it;
+        this.hits.push({ x: 0, y: rowTop, w: lw, h: RESULTS_ROW_H, action: () => this.select(row, !row.selected) });
+        y += RESULTS_ROW_H;
+        continue;
+      }
       noStroke();
       fill(20);
       textAlign(LEFT, CENTER);
@@ -782,7 +902,7 @@ class Results {
       this.hits.push({ x: 0, y: rowTop, w: lw, h: RESULTS_ROW_H, action: () => this.select(row, !row.selected) });
       y += RESULTS_ROW_H;
     }
-    if (this.items.length > maxRows) {
+    if (all.length > maxRows) {
       noStroke();
       fill(130);
       textSize(11);
@@ -806,6 +926,7 @@ class Results {
     for (const which of ["v", "i"]) {
       const vals = it[which];
       const pts = out[which];
+      if (!vals) continue; // a measured voltage has no current
       if (b - a <= 2 * w) {
         for (let k = a; k <= b; k++) pts.push(ts[k], vals[k]);
         continue;
@@ -840,7 +961,7 @@ class Results {
     const s = this.scopeRect();
     if (s.w < 60 || s.h < 30) return;
     // traces: the ones ticked, plus the part under the mouse (dashed) if it isn't ticked
-    const traces = this.items.filter((it) => it.selected).map((it) => ({ it, color: it.color, preview: false }));
+    const traces = this.rows.filter((it) => it.selected).map((it) => ({ it, color: it.color, preview: false }));
     const preview = this.hoverItem || hoverComp;
     if (preview && !preview.selected) traces.push({ it: preview, color: "#555", preview: true });
     for (const tr of traces) tr.pts = this.tracePoints(tr.it, s.w);
@@ -883,7 +1004,8 @@ class Results {
     this.hits.push({ x: s.x, y: s.vTop - 10, w: s.w, h: s.iTop + s.h - s.vTop + 22, scope: true });
   }
 
-  drawPlot(s, top, which, unit, title, traces) {
+  drawPlot(s, top, which, unit, title, allTraces) {
+    const traces = allTraces.filter((tr) => tr.it[which]); // a measured voltage has no current
     // y range of what is visible
     let lo = Infinity;
     let hi = -Infinity;
@@ -979,7 +1101,7 @@ class Results {
   drawCard() {
     if (!this.active || this.scopeDrag) return;
     const it = this.itemUnderMouse();
-    if (!it) return;
+    if (!it || it.isProbe) return;
     const c = it.comp;
     const V = this.valueAt(it.v);
     const I = this.valueAt(it.i);
@@ -1122,6 +1244,10 @@ class Results {
 
   // keys for the time cursor; returns true if the key was used
   handleKey(k, code) {
+    if (this.active && k.toLowerCase() === "m") {
+      this.openMeasure();
+      return true;
+    }
     if (!this.active || !this.transient) return false;
     const span = this.view.t1 - this.view.t0;
     if (code === 32 || k === " ") {
@@ -1165,6 +1291,10 @@ class Results {
         return true;
       }
       const which = lower === "v" ? "v" : "i";
+      if (!it[which]) {
+        setStatus(`${it.name} is a measured voltage: it has no current`);
+        return true;
+      }
       const what = which === "v" ? "voltage" : "current";
       const unit = which === "v" ? "V" : "A";
       const st = this.statsOf(it)[which];

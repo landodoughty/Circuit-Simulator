@@ -131,7 +131,8 @@ ArrayList<Double> niceTicks(double lo, double hi, int count) {
 //----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
 class ResultItem {
-  Component comp;
+  Component comp;//null for a measured voltage
+  ProbeSpec spec;//a measured voltage between two nodes (its current is null)
   String name;
   float[] v;
   float[] i;
@@ -145,6 +146,16 @@ class ResultItem {
   String cacheKey = "";
   double[] cacheV;
   double[] cacheI;
+}
+
+//a voltage to measure between two nodes (by name), kept from one simulation to the next
+class ProbeSpec {
+  String a, b;
+  boolean selected = true;
+  ProbeSpec(String a, String b) {
+    this.a = a;
+    this.b = b;
+  }
 }
 
 class ResultNet {
@@ -176,6 +187,10 @@ class Results {
   boolean collapsed = false;//panel folded down to its header
   String kind = null;//null, "dc" or "transient"
   ArrayList<ResultItem> items = new ArrayList<ResultItem>();
+  //voltages measured between two nodes (M, or "+ Measure" in the header), and their rows
+  ArrayList<ProbeSpec> probeSpecs = new ArrayList<ProbeSpec>();
+  ArrayList<ResultItem> probes = new ArrayList<ResultItem>();
+  String[] measureNames;//node names offered by the measure dialog
   ArrayList<ResultNet> nets = new ArrayList<ResultNet>();
   double[] times;
   double t = 0;//time cursor
@@ -198,6 +213,7 @@ class Results {
   void clear() {
     kind = null;
     items.clear();
+    probes.clear();
     nets.clear();
     times = null;
     t = 0;
@@ -335,6 +351,81 @@ class Results {
         }
       }
     }
+    buildProbes();
+  }
+
+  //----- measured voltages between two nodes -----
+
+  ResultNet netNamed(String name) {
+    for (ResultNet n : nets) if (n.name.equals(name) && (n.at != null || n.index == 0)) return n;
+    return null;
+  }
+
+  //the probe rows for these results, from the ones asked for (dropping any whose nodes are gone)
+  void buildProbes() {
+    probes.clear();
+    for (int k = probeSpecs.size() - 1; k >= 0; k--) {
+      ProbeSpec sp = probeSpecs.get(k);
+      if (netNamed(sp.a) == null || netNamed(sp.b) == null) probeSpecs.remove(k);
+    }
+    for (ProbeSpec sp : probeSpecs) {
+      float[] a = netNamed(sp.a).v, b = netNamed(sp.b).v;
+      ResultItem p = new ResultItem();
+      p.spec = sp;
+      p.name = sp.a + "-" + sp.b;
+      p.v = new float[a.length];
+      for (int k = 0; k < a.length; k++) p.v[k] = a[k] - b[k];
+      p.i = null;
+      p.p = new float[a.length];
+      probes.add(p);
+      if (sp.selected) select(p, true);
+    }
+  }
+
+  //parts, then measured voltages: the rows of the list
+  ArrayList<ResultItem> rows() {
+    ArrayList<ResultItem> r = new ArrayList<ResultItem>(items);
+    r.addAll(probes);
+    return r;
+  }
+
+  void addProbe(String a, String b) {
+    probeSpecs.add(new ProbeSpec(a, b));
+    buildProbes();
+    focusItem = probes.get(probes.size() - 1);
+  }
+
+  void removeProbe(ResultItem p) {
+    probeSpecs.remove(p.spec);
+    if (hoverItem == p) hoverItem = null;
+    if (focusItem == p) focusItem = null;
+    buildProbes();
+  }
+
+  //dialog to pick the two nodes
+  void openMeasure() {
+    ArrayList<String> names = new ArrayList<String>();
+    for (ResultNet n : nets) if (n.at != null || n.index == 0) names.add(n.name);
+    if (names.size() < 2) {
+      setStatus("There is only one node to measure");
+      return;
+    }
+    measureNames = names.toArray(new String[0]);
+    Dialog d = new Dialog("measure", "Measure the voltage between two nodes", "Measure");
+    d.hint = "A is ground";
+    d.addChoice("a", "Voltage of node", measureNames, 1).minWidth = 40;
+    DialogField b = d.addChoice("b", "Minus node", measureNames, 0);
+    b.minWidth = 40;
+    b.check = "differentFromA";
+    openDialog(d);
+  }
+
+  //what the measure dialog's two picks read now
+  String measureSummary(Dialog d) {
+    int a = d.field("a").pick, b = d.field("b").pick;
+    if (a == b || measureNames == null) return null;
+    float v = valueAt(netNamed(measureNames[a]).v) - valueAt(netNamed(measureNames[b]).v);
+    return measureNames[a] + "-" + measureNames[b] + " is " + eng(v, "V") + (isTransient() ? " at t = " + eng(t, "s") : "");
   }
 
   //true if values over time aren't all the same (allowing for rounding)
@@ -349,10 +440,11 @@ class Results {
 
   void select(ResultItem item, boolean on) {
     item.selected = on;
+    if (item.spec != null) item.spec.selected = on;
     if (on) {
       for (int c : TRACE_COLORS) {
         boolean used = false;
-        for (ResultItem it : items) if (it != item && it.selected && it.col == c) used = true;
+        for (ResultItem it : rows()) if (it != item && it.selected && it.col == c) used = true;
         if (!used) {
           item.col = c;
           break;
@@ -388,7 +480,7 @@ class Results {
   }
 
   float[][] statsOf(ResultItem it) {
-    if (it.stats == null) it.stats = new float[][] {calcStats(it.v), calcStats(it.i)};
+    if (it.stats == null) it.stats = new float[][] {calcStats(it.v), it.i == null ? null : calcStats(it.i)};
     return it.stats;
   }
 
@@ -412,7 +504,7 @@ class Results {
     ResultItem hovered = itemUnderMouse();
     if (hovered != null) return hovered;
     if (focusItem != null && focusItem.selected) return focusItem;
-    for (ResultItem it : items) if (it.selected) return it;
+    for (ResultItem it : rows()) if (it.selected) return it;
     return null;
   }
 
@@ -648,7 +740,7 @@ class Results {
   int panelHeight() {
     if (collapsed) return RESULTS_HEADER_H;
     if (isTransient()) return round(min(340, max(220, height * 0.4)));
-    int rows = max(items.size() + 2, nets.size() + 1);
+    int rows = max(items.size() + probes.size() + 2, nets.size() + 1);
     return round(min(height * 0.45, RESULTS_HEADER_H + 34 + rows * 22 + 12));
   }
 
@@ -772,10 +864,36 @@ class Results {
     float by = top + 4;
     xr -= headerButton("X", xr, by, "close") + 6;
     xr -= headerButton(collapsed ? "Show" : "Hide", xr, by, "collapse") + 6;
+    if (!collapsed) xr -= headerButton("+ Measure", xr, by, "measure") + 6;
     if (isTransient() && !collapsed) {
       if (isZoomed()) xr -= headerButton("Fit", xr, by, "fit") + 6;
       xr -= headerButton(playing ? "Pause" : "Play", xr, by, "play") + 6;
     }
+  }
+
+  //a measured voltage's row: name, which nodes, its voltage (with its sign), and an X to remove it
+  void drawProbeRow(ResultItem p, float y, float xName, float xText, float xV, float xClose, boolean inList) {
+    noStroke();
+    fill(20);
+    textSize(12);
+    textAlign(LEFT, CENTER);
+    text(p.name, xName, y);
+    fill(110);
+    text(p.spec.a + " minus " + p.spec.b, xText, y);
+    fill(20);
+    textAlign(RIGHT, CENTER);
+    text(eng(inList ? valueAt(p.v) : p.v[0], "V"), xV, y);
+    //remove button (its hit goes before the row's, so it wins)
+    float bx = xClose - 16, by = y - 9;
+    boolean over = lmx() >= bx && lmx() <= bx + 18 && mouseY >= by && mouseY <= by + 18;
+    if (over) {
+      fill(235, 200, 200);
+      rect(bx, by, 18, 18, 4);
+    }
+    fill(over ? color(160, 30, 30) : color(140));
+    textAlign(CENTER, CENTER);
+    text("x", bx + 9, y - 1);
+    hits.add(new Hit(bx, by, 18, 18, "removeProbe", p));
   }
 
   String valueText(Component comp) {
@@ -802,7 +920,8 @@ class Results {
     y += 22;
 
     int maxRows = max(1, floor((height - y - 26) / 22));
-    listScroll = max(0, min(listScroll, items.size() - maxRows));
+    ArrayList<ResultItem> all = rows();
+    listScroll = max(0, min(listScroll, all.size() - maxRows));
     float delivered = 0, absorbed = 0;
     for (ResultItem it : items) {
       float p = it.p[0];
@@ -810,8 +929,8 @@ class Results {
       else absorbed += p;
     }
     ResultItem hoverPart = itemUnderMouse();
-    for (int r = listScroll; r < min(items.size(), listScroll + maxRows); r++) {
-      ResultItem it = items.get(r);
+    for (int r = listScroll; r < min(all.size(), listScroll + maxRows); r++) {
+      ResultItem it = all.get(r);
       float rowTop = y - 11;
       boolean over = mouseY > rowTop && mouseY < rowTop + 22 && lmx() >= 0 && lmx() < cP + 120;
       if (over) hoverItem = it;
@@ -819,6 +938,11 @@ class Results {
         noStroke();
         fill(228, 238, 252);
         rect(6, rowTop, cP + 114, 22, 4);
+      }
+      if (it.spec != null) {
+        drawProbeRow(it, y, cPart, cValue, cV, cP + 100, false);
+        y += 22;
+        continue;
       }
       float V = it.v[0];
       float I = it.i[0];
@@ -843,10 +967,10 @@ class Results {
       textSize(12);
       y += 22;
     }
-    if (items.size() > maxRows) {
+    if (all.size() > maxRows) {
       fill(120);
       textAlign(LEFT, CENTER);
-      text("scroll for more (" + (items.size() - maxRows) + " hidden)", cPart, y);
+      text("scroll for more (" + (all.size() - maxRows) + " hidden)", cPart, y);
       y += 22;
     }
     //power balance
@@ -900,10 +1024,11 @@ class Results {
     y += 22;
 
     int maxRows = max(1, floor((height - y + 8) / RESULTS_ROW_H));
-    listScroll = max(0, min(listScroll, items.size() - maxRows));
+    ArrayList<ResultItem> all = rows();
+    listScroll = max(0, min(listScroll, all.size() - maxRows));
     ResultItem hoverPart = contains(mouseX, mouseY) ? null : itemUnderMouse();
-    for (int r = listScroll; r < min(items.size(), listScroll + maxRows); r++) {
-      ResultItem it = items.get(r);
+    for (int r = listScroll; r < min(all.size(), listScroll + maxRows); r++) {
+      ResultItem it = all.get(r);
       float rowTop = y - RESULTS_ROW_H / 2;
       boolean over = lmx() >= 0 && lmx() < lw && mouseY > rowTop && mouseY < rowTop + RESULTS_ROW_H;
       if (over) hoverItem = it;
@@ -927,6 +1052,12 @@ class Results {
         line(15, y, 17.5, y + 3);
         line(17.5, y + 3, 21.5, y - 3);
       }
+      if (it.spec != null) {
+        drawProbeRow(it, y, 32, 72, colV, colI + 2, true);
+        hits.add(new Hit(0, rowTop, lw, RESULTS_ROW_H, "row", it));
+        y += RESULTS_ROW_H;
+        continue;
+      }
       noStroke();
       fill(20);
       textAlign(LEFT, CENTER);
@@ -941,7 +1072,7 @@ class Results {
       hits.add(new Hit(0, rowTop, lw, RESULTS_ROW_H, "row", it));
       y += RESULTS_ROW_H;
     }
-    if (items.size() > maxRows) {
+    if (all.size() > maxRows) {
       noStroke();
       fill(130);
       textSize(11);
@@ -962,7 +1093,7 @@ class Results {
     int a = max(0, lowerIndex(times, view0));
     int b = min(times.length - 1, lowerIndex(times, view1) + 1);
     it.cacheV = decimate(it.v, a, b, w);
-    it.cacheI = decimate(it.i, a, b, w);
+    it.cacheI = it.i == null ? null : decimate(it.i, a, b, w);//a measured voltage has no current
     it.cacheKey = k;
   }
 
@@ -1013,7 +1144,7 @@ class Results {
     if (s[1] < 60 || s[4] < 30) return;
     //traces: the ones ticked, plus the part under the mouse (thin gray) if it isn't ticked
     ArrayList<ResultItem> traces = new ArrayList<ResultItem>();
-    for (ResultItem it : items) if (it.selected) traces.add(it);
+    for (ResultItem it : rows()) if (it.selected) traces.add(it);
     ResultItem preview = hoverItem != null ? hoverItem : hoverPart;
     if (preview != null && !preview.selected) traces.add(preview);
     for (ResultItem it : traces) tracePoints(it, s[1]);
@@ -1055,7 +1186,9 @@ class Results {
     hits.add(new Hit(s[0], s[2] - 10, s[1], s[3] + s[4] - s[2] + 22, "scope", null));
   }
 
-  void drawPlot(float[] s, float top, boolean voltage, String unit, String title, ArrayList<ResultItem> traces) {
+  void drawPlot(float[] s, float top, boolean voltage, String unit, String title, ArrayList<ResultItem> allTraces) {
+    ArrayList<ResultItem> traces = new ArrayList<ResultItem>();
+    for (ResultItem it : allTraces) if (voltage || it.i != null) traces.add(it);//a measured voltage has no current
     float sx = s[0], sw = s[1], sh = s[4];
     //y range of what is visible
     double lo = Double.MAX_VALUE, hi = -Double.MAX_VALUE;
@@ -1150,7 +1283,7 @@ class Results {
   void drawCard() {
     if (!active() || scopeDrag) return;
     ResultItem it = itemUnderMouse();
-    if (it == null) return;
+    if (it == null || it.spec != null) return;
     Component c = it.comp;
     float V = valueAt(it.v);
     float I = valueAt(it.i);
@@ -1247,6 +1380,10 @@ class Results {
           scopeDrag = true;
           playing = false;
           setCursor(xToTime(mx, scopeRect()));
+        } else if (hit.action.equals("removeProbe")) {
+          removeProbe(hit.item);
+        } else if (hit.action.equals("measure")) {
+          openMeasure();
         } else if (hit.action.equals("row")) {
           select(hit.item, !hit.item.selected);
         } else if (hit.action.equals("close")) {
@@ -1297,6 +1434,10 @@ class Results {
 
   //keys for the time cursor, returns true if the key was used
   boolean handleKey(char k, int code) {
+    if (active() && (k == 'm' || k == 'M')) {
+      openMeasure();
+      return true;
+    }
     if (!active() || !isTransient()) return false;
     double span = view1 - view0;
     if (k == ' ') {
@@ -1338,6 +1479,10 @@ class Results {
         return true;
       }
       boolean v = lower == 'v';
+      if (!v && it.i == null) {
+        setStatus(it.name + " is a measured voltage: it has no current");
+        return true;
+      }
       String what = v ? "voltage" : "current";
       String unit = v ? "V" : "A";
       float[] st = statsOf(it)[v ? 0 : 1];
