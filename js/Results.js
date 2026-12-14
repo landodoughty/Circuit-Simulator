@@ -17,6 +17,16 @@ const RESULTS_HEADER_H = 30;
 const RESULTS_ROW_H = 24;
 const PLAY_SECONDS = 6; // playing goes through the visible time span in this many seconds
 
+// true if values over time aren't all the same (allowing for rounding)
+function changes(values) {
+  let lo = Infinity, hi = -Infinity;
+  for (const v of values) {
+    lo = Math.min(lo, v);
+    hi = Math.max(hi, v);
+  }
+  return hi - lo > 1e-6 * Math.max(Math.abs(lo), Math.abs(hi)) + 1e-12;
+}
+
 // ----- number helpers -----
 
 // engineering notation with a unit, e.g. eng(0.0025, "A") -> "2.50 mA"
@@ -188,10 +198,11 @@ class Results {
     });
     this.maxAbsV = maxAbs || 1;
 
-    // the scope starts with the capacitors and inductors in it (or the first source)
+    // the scope starts with every part whose voltage or current changes over time in it
+    // (or the first source, if nothing changes)
     if (this.transient) {
-      const reactive = this.items.filter((it) => it.comp.def.reactive);
-      const start = reactive.length ? reactive.slice(0, 3) : this.items.filter((it) => it.isSource).slice(0, 1);
+      const changing = this.items.filter((it) => changes(it.v) || changes(it.i));
+      const start = changing.length ? changing : this.items.filter((it) => it.isSource).slice(0, 1);
       for (const it of start) this.select(it, true);
     }
   }

@@ -316,11 +316,12 @@ class Results {
     }
     maxAbsV = maxAbs > 0 ? maxAbs : 1;
 
-    //the scope starts with the capacitors and inductors in it (or the first source)
+    //the scope starts with every part whose voltage or current changes over time in it
+    //(or the first source, if nothing changes)
     if (isTransient()) {
       int picked = 0;
       for (ResultItem it : items) {
-        if (partDef(it.comp.type).reactive && picked < 3) {
+        if (changes(it.v) || changes(it.i)) {
           select(it, true);
           picked++;
         }
@@ -334,6 +335,16 @@ class Results {
         }
       }
     }
+  }
+
+  //true if values over time aren't all the same (allowing for rounding)
+  boolean changes(float[] values) {
+    float lo = Float.MAX_VALUE, hi = -Float.MAX_VALUE;
+    for (float v : values) {
+      lo = Math.min(lo, v);
+      hi = Math.max(hi, v);
+    }
+    return hi - lo > 1e-5 * Math.max(Math.abs(lo), Math.abs(hi)) + 1e-12;
   }
 
   void select(ResultItem item, boolean on) {
