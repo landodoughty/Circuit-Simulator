@@ -56,7 +56,9 @@ class Stamper {
 class Step {
   double t;//time at the end of the step
   double dt;//length of the step (0 for a DC solve)
-  String method;//"dc", or "be" (backward Euler) for a time step
+  //"dc"; "trap" (trapezoidal) for a time step; or "be" (backward Euler), used for the first step
+  //and for steps with a sudden jump in them, where trapezoidal would ring
+  String method;
   double[] x;//the solution of the previous step (or of the last guess while iterating)
 
   Step(double t, double dt, String method, double[] x) {
@@ -68,6 +70,10 @@ class Step {
 
   boolean dc() {
     return method.equals("dc");
+  }
+
+  boolean trap() {
+    return method.equals("trap");
   }
 }
 
@@ -99,6 +105,11 @@ class Element {
 
   //forget anything remembered from a previous run
   void reset() {
+  }
+
+  //true if the element jumps suddenly somewhere in the time after t0 up to t1 (a square wave's edge...)
+  boolean jumpsBetween(double t0, double t1) {
+    return false;
   }
 
   //write this element's entries for the step
@@ -173,6 +184,10 @@ class VoltageSourceElement extends Element {
     return waveValue(waveform, value, frequency, offset, t);
   }
 
+  boolean jumpsBetween(double t0, double t1) {
+    return waveJumps(waveform, frequency, t0, t1);
+  }
+
   void stamp(Stamper s, Step step) {
     int r1 = rows[0], r2 = rows[1];
     //V(+) - V(-) = source voltage
@@ -191,11 +206,14 @@ class VoltageSourceElement extends Element {
 
 //----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 //capacitor: for a time step it acts like a conductance plus a current source (a "companion model")
-//built from its voltage at the end of the previous step
+//built from its voltage and current at the end of the previous step.
+//  trapezoidal:    i = (2C/dt) (v - vPrev) - iPrev
+//  backward Euler: i = (C/dt) (v - vPrev)
 
 class CapacitorElement extends Element {
   double farads, startVolts;
   double vPrev;//voltage at the end of the previous step
+  double iPrev;//current at the end of the previous step
 
   CapacitorElement(Component comp, int[] nets, double farads, double startVolts) {
     super(comp, nets);
@@ -210,15 +228,16 @@ class CapacitorElement extends Element {
 
   void reset() {
     vPrev = startVolts;
+    iPrev = 0;
   }
 
-  //conductance standing in for the capacitor over this step: i = g * v - iEq
+  //conductance and current source standing in for the capacitor over this step: i = g * v - iEq
   double g(Step step) {
-    return farads / step.dt;
+    return (step.trap() ? 2 : 1) * farads / step.dt;
   }
 
   double iEq(Step step) {
-    return g(step) * vPrev;
+    return step.trap() ? g(step) * vPrev + iPrev : g(step) * vPrev;
   }
 
   void stamp(Stamper s, Step step) {
@@ -228,6 +247,7 @@ class CapacitorElement extends Element {
   }
 
   void accept(double[] x, Step step) {
+    iPrev = pinCurrents(x, step)[0];
     vPrev = voltageAcross(x);
   }
 
@@ -239,11 +259,14 @@ class CapacitorElement extends Element {
 }
 
 //----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-//inductor: its current is an extra unknown, flowing from pin 0 to pin 1 through the inductor
+//inductor: its current is an extra unknown, flowing from pin 0 to pin 1 through the inductor.
+//  trapezoidal:    v + vPrev = (2L/dt) (i - iPrev)
+//  backward Euler: v = (L/dt) (i - iPrev)
 
 class InductorElement extends Element {
   double henries, startAmps;
   double iPrev;//current at the end of the previous step
+  double vPrev;//voltage at the end of the previous step
 
   InductorElement(Component comp, int[] nets, double henries, double startAmps) {
     super(comp, nets);
@@ -262,6 +285,7 @@ class InductorElement extends Element {
 
   void reset() {
     iPrev = startAmps;
+    vPrev = 0;
   }
 
   void stamp(Stamper s, Step step) {
@@ -270,14 +294,22 @@ class InductorElement extends Element {
     s.add(branch, r1, 1);
     s.add(branch, r2, -1);
     if (step.dc()) return;//a wire: V1 - V2 = 0
-    //V1 - V2 = L (i - iPrev) / dt
-    double z = henries / step.dt;
-    s.add(branch, branch, -z);
-    s.rhs(branch, -z * iPrev);
+    if (step.trap()) {
+      //V1 - V2 - (2L/dt) i = -(2L/dt) iPrev - vPrev
+      double z = 2 * henries / step.dt;
+      s.add(branch, branch, -z);
+      s.rhs(branch, -z * iPrev - vPrev);
+    } else {
+      //V1 - V2 - (L/dt) i = -(L/dt) iPrev
+      double z = henries / step.dt;
+      s.add(branch, branch, -z);
+      s.rhs(branch, -z * iPrev);
+    }
   }
 
   void accept(double[] x, Step step) {
     iPrev = x[branch];
+    vPrev = voltageAcross(x);
   }
 
   double[] pinCurrents(double[] x, Step step) {
@@ -309,6 +341,14 @@ double waveValue(String waveform, double amp, double freq, double offset, double
     return offset + amp * (2 * f - 1);
   }
   return amp;
+}
+
+//true if a wave jumps suddenly somewhere after t0 up to t1: square waves at every half cycle,
+//sawtooths once a cycle (half way through, as they start at 0)
+boolean waveJumps(String waveform, double freq, double t0, double t1) {
+  if (waveform.equals("Square")) return Math.floor(2 * freq * t1) != Math.floor(2 * freq * t0);
+  if (waveform.equals("Sawtooth")) return Math.floor(freq * t1 + 0.5) != Math.floor(freq * t0 + 0.5);
+  return false;
 }
 
 //----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------

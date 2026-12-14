@@ -52,7 +52,8 @@ class Stamper {
 // the time step being solved, given to every element's stamp:
 //   t      time at the end of the step
 //   dt     length of the step (0 for a DC solve)
-//   method "dc", or "be" (backward Euler) for a time step
+//   method "dc"; "trap" (trapezoidal) for a time step; or "be" (backward Euler), used for the
+//          first step and for steps with a sudden jump in them, where trapezoidal would ring
 //   x      the solution of the previous step (or of the last guess while iterating)
 
 //----------------------------------------------------------------------------------------------------
@@ -79,6 +80,11 @@ class Element {
 
   // forget anything remembered from a previous run
   reset() {}
+
+  // true if the element jumps suddenly somewhere in the time after t0 up to t1 (a square wave's edge...)
+  jumpsBetween(t0, t1) {
+    return false;
+  }
 
   // write this element's entries for the step
   stamp(s, step) {}
@@ -144,6 +150,10 @@ class VoltageSourceElement extends Element {
     return waveValue(w.waveform, w.value, w.frequency, w.offset, t);
   }
 
+  jumpsBetween(t0, t1) {
+    return waveJumps(this.wave.waveform, this.wave.frequency, t0, t1);
+  }
+
   stamp(s, step) {
     const [r1, r2] = this.rows;
     const br = this.branch;
@@ -163,7 +173,9 @@ class VoltageSourceElement extends Element {
 
 //----------------------------------------------------------------------------------------------------
 // capacitor: for a time step it acts like a conductance plus a current source (a "companion model")
-// built from its voltage at the end of the previous step
+// built from its voltage and current at the end of the previous step.
+//   trapezoidal:    i = (2C/dt) (v - vPrev) - iPrev
+//   backward Euler: i = (C/dt) (v - vPrev)
 
 class CapacitorElement extends Element {
   constructor(comp, nets, farads, startVolts) {
@@ -179,10 +191,15 @@ class CapacitorElement extends Element {
 
   reset() {
     this.vPrev = this.startVolts; // voltage at the end of the previous step
+    this.iPrev = 0; // current at the end of the previous step
   }
 
   // conductance and current source standing in for the capacitor over this step: i = g * v - iEq
   companion(step) {
+    if (step.method === "trap") {
+      const g = (2 * this.farads) / step.dt;
+      return { g, iEq: g * this.vPrev + this.iPrev };
+    }
     const g = this.farads / step.dt;
     return { g, iEq: g * this.vPrev };
   }
@@ -195,7 +212,8 @@ class CapacitorElement extends Element {
     s.current(r2, r1, iEq);
   }
 
-  accept(x) {
+  accept(x, step) {
+    this.iPrev = this.pinCurrents(x, step)[0];
     this.vPrev = this.voltageAcross(x);
   }
 
@@ -208,7 +226,9 @@ class CapacitorElement extends Element {
 }
 
 //----------------------------------------------------------------------------------------------------
-// inductor: its current is an extra unknown, flowing from pin 0 to pin 1 through the inductor
+// inductor: its current is an extra unknown, flowing from pin 0 to pin 1 through the inductor.
+//   trapezoidal:    v + vPrev = (2L/dt) (i - iPrev)
+//   backward Euler: v = (L/dt) (i - iPrev)
 
 class InductorElement extends Element {
   constructor(comp, nets, henries, startAmps) {
@@ -228,6 +248,7 @@ class InductorElement extends Element {
 
   reset() {
     this.iPrev = this.startAmps; // current at the end of the previous step
+    this.vPrev = 0; // voltage at the end of the previous step
   }
 
   stamp(s, step) {
@@ -240,16 +261,24 @@ class InductorElement extends Element {
       s.add(br, r2, -1);
       return;
     }
-    // V1 - V2 = L (i - iPrev) / dt
-    const z = this.henries / step.dt;
     s.add(br, r1, 1);
     s.add(br, r2, -1);
-    s.add(br, br, -z);
-    s.rhs(br, -z * this.iPrev);
+    if (step.method === "trap") {
+      // V1 - V2 - (2L/dt) i = -(2L/dt) iPrev - vPrev
+      const z = (2 * this.henries) / step.dt;
+      s.add(br, br, -z);
+      s.rhs(br, -z * this.iPrev - this.vPrev);
+    } else {
+      // V1 - V2 - (L/dt) i = -(L/dt) iPrev
+      const z = this.henries / step.dt;
+      s.add(br, br, -z);
+      s.rhs(br, -z * this.iPrev);
+    }
   }
 
   accept(x) {
     this.iPrev = x[this.branch];
+    this.vPrev = this.voltageAcross(x);
   }
 
   pinCurrents(x) {
@@ -284,6 +313,14 @@ function waveValue(waveform, amp, freq, offset, t) {
     }
   }
   return amp;
+}
+
+// true if a wave jumps suddenly somewhere after t0 up to t1: square waves at every half cycle,
+// sawtooths once a cycle (half way through, as they start at 0)
+function waveJumps(waveform, freq, t0, t1) {
+  if (waveform === "Square") return Math.floor(2 * freq * t1) !== Math.floor(2 * freq * t0);
+  if (waveform === "Sawtooth") return Math.floor(freq * t1 + 0.5) !== Math.floor(freq * t0 + 0.5);
+  return false;
 }
 
 //----------------------------------------------------------------------------------------------------

@@ -50,26 +50,45 @@ class Simulator {
     this.hitLimit = false;
     const flat = this.flat;
 
-    let result = null;
-    let iterations = 0;
+    // t = 0: the parts start from their starting values (capacitor voltages, inductor currents).
+    // A very short first step finds every other voltage and current at that instant.
+    let step = { t: 0, dt: dt * 1e-6, method: "be", x: null };
+    let result = this.solveStep(step);
+    if (result === null) return null;
+    this.save(result, step);
+    for (const el of this.elements) el.accept(result, step);
+    this.timeList.push(0);
+    this.dts.push(0);
+
+    let iterations = 1;
+    let k = 0; // steps taken
     let currentTime = 0.0;
     let dtDeletedSum = 0;
     let deletedRecent = false;
+    let lastJump = false;
 
     // while less than max time and not using millions of data points
-    while (currentTime < maxTime && iterations < this.maxIterations) {
-      // main updates
-      const step = { t: currentTime, dt, method: "be", x: result };
+    while (iterations < this.maxIterations) {
+      const t0 = k * dt;
+      const t1 = (k + 1) * dt;
+      if (t1 > maxTime * (1 + 1e-9)) break;
+      // trapezoidal, except for the first step, and for a step with a sudden jump in it and the step after
+      // (backward Euler). Trapezoidal would carry the spike of current at the jump on from step to step,
+      // flipping its sign each time; a second backward Euler step settles it.
+      const jump = this.elements.some((el) => el.jumpsBetween(t0, t1));
+      step = { t: t1, dt, method: k === 0 || jump || lastJump ? "be" : "trap", x: result };
+      lastJump = jump;
       result = this.solveStep(step);
       if (result === null) {
         return null;
       }
+      k++;
+      currentTime = t1;
       iterations++;
       const prevIndex = this.timeList.length - 1; // previous kept step
       this.save(result, step);
       for (const el of this.elements) el.accept(result, step);
       this.timeList.push(currentTime);
-      currentTime += dt;
       this.dts.push(dt + dtDeletedSum);
       dtDeletedSum = 0;
 
@@ -77,11 +96,9 @@ class Simulator {
       let deltaV = 0;
       let prevV = 0;
       for (let i = 0; i < this.g.size - 1; i++) {
-        if (prevIndex >= 0) {
-          const pv = Math.abs(flat[prevIndex * stride + i]);
-          deltaV -= pv;
-          prevV += pv;
-        }
+        const pv = Math.abs(flat[prevIndex * stride + i]);
+        deltaV -= pv;
+        prevV += pv;
         deltaV += Math.abs(result[i]);
         if (prevV === 0) deltaV = 1;
         else deltaV /= prevV;
@@ -102,7 +119,7 @@ class Simulator {
         }
       }
     }
-    this.hitLimit = currentTime < maxTime;
+    this.hitLimit = currentTime + dt <= maxTime * (1 + 1e-9);
     this.numPoints = this.timeList.length;
     console.log(`Simulated ${this.numPoints} data points, dt = ${dt}`);
     return result;

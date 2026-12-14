@@ -50,27 +50,48 @@ class Simulator {
     println("Simulating time based components");
     dt = dtSet;
 
-    double[] result = null;
-    int iterations = 0;
-    double currentTime = 0.0;
-    double deltaV = 0;
     resultList = new ArrayList<double[]>();
     timeList = new ArrayList<Double>();
     dts = new ArrayList<Double>();
+
+    //t = 0: the parts start from their starting values (capacitor voltages, inductor currents).
+    //A very short first step finds every other voltage and current at that instant.
+    Step step = new Step(0, dt * 1e-6, "be", null);
+    double[] result = solveStep(step);
+    if (result == null) return new double[0];
+    resultList.add(save(result, step));
+    for (Element el : elements) el.accept(result, step);
+    timeList.add((double) 0);
+    dts.add((double) 0);
+
+    int iterations = 1;
+    int k = 0;//steps taken
+    double currentTime = 0.0;
+    double deltaV = 0;
     double dtDeletedSum = 0;
     boolean deletedRecent = false;
+    boolean lastJump = false;
 
     //while less then max time and not using millions of data points
-    while (currentTime<maxTime&&iterations<maxIterations) {
-      //main updates
-      Step step = new Step(currentTime, dt, "be", result);
+    while (iterations<maxIterations) {
+      double t0 = k * dt;
+      double t1 = (k + 1) * dt;
+      if (t1 > maxTime * (1 + 1e-9)) break;
+      //trapezoidal, except for the first step, and for a step with a sudden jump in it and the step after
+      //(backward Euler). Trapezoidal would carry the spike of current at the jump on from step to step,
+      //flipping its sign each time; a second backward Euler step settles it.
+      boolean jump = false;
+      for (Element el : elements) if (el.jumpsBetween(t0, t1)) jump = true;
+      step = new Step(t1, dt, k == 0 || jump || lastJump ? "be" : "trap", result);
+      lastJump = jump;
       result = solveStep(step);
       if (result == null) return new double[0];
+      k++;
+      currentTime = t1;
       iterations++;
       resultList.add(save(result, step));
       for (Element el : elements) el.accept(result, step);
       timeList.add(currentTime);
-      currentTime += dt;
       dts.add(dt+dtDeletedSum);
       dtDeletedSum=0;
 
@@ -78,10 +99,8 @@ class Simulator {
       deltaV = 0;
       double prevV = 0;
       for (int i = 0; i<g.size-1; i++) {
-        if (resultList.size()>=2) {
-          deltaV -= Math.abs(resultList.get(resultList.size()-2)[i]);
-          prevV += Math.abs(resultList.get(resultList.size()-2)[i]);
-        }
+        deltaV -= Math.abs(resultList.get(resultList.size()-2)[i]);
+        prevV += Math.abs(resultList.get(resultList.size()-2)[i]);
         deltaV += Math.abs(result[i]);
         if (prevV == 0) deltaV = 1;
         else deltaV/=prevV;
@@ -102,7 +121,7 @@ class Simulator {
         }
       }
     }
-    hitLimit = currentTime < maxTime;
+    hitLimit = currentTime + dt <= maxTime * (1 + 1e-9);
     println(resultList.size());
     return result;
   }
