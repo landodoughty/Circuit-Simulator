@@ -43,7 +43,7 @@ class PartDef {
 }
 
 //the parts that get an add button, in order (keys 1 to 9 for the first nine)
-String[] PART_TYPES = {"Source", "Resistor", "Capacitor", "Inductor", "Ground", "CurrentSource", "Switch", "Potentiometer", "Diode", "LED", "OpAmp"};
+String[] PART_TYPES = {"Source", "Resistor", "Capacitor", "Inductor", "Ground", "CurrentSource", "Switch", "Potentiometer", "Diode", "LED", "OpAmp", "Transformer"};
 
 String[] SWITCH_MODES = {"Closed", "Open", "Closes", "Opens"};
 String[] SWITCH_MODE_NAMES = {"Closed", "Open", "Closes at...", "Opens at..."};
@@ -126,6 +126,16 @@ HashMap<String, PartDef> makeParts() {
   d.extraPins = new int[][] {{1, 0}};
   d.delivers = true;//its power comes from its supplies
   m.put("OpAmp", d);
+
+  //primary (dot first), secondary (dot first)
+  d = new PartDef("Transformer", "Transformer", "transformer", "Two coils on one core (4 pins)", "T", "H", new int[][] {{-50, -30}, {-50, 30}, {50, -30}, {50, 30}}, new int[] {40, 40});
+  d.labelAt = new int[] {0, -50};
+  d.tagGap = 65;
+  d.extraLabels = new String[] {"Secondary voltage", "Secondary current"};
+  d.extraPins = new int[][] {{2, 3}, {2}};
+  d.note = "primary, dot side minus the other; current in at the dot";
+  d.reactive = true;
+  m.put("Transformer", d);
   return m;
 }
 
@@ -155,6 +165,7 @@ Element makeElement(Component comp, int[] nets) {
   }
   if (t.equals("LED")) return new DiodeElement(comp, nets, LED_VF[indexOf(LED_COLORS, comp.ledColor)], 2, 0);
   if (t.equals("OpAmp")) return new OpAmpElement(comp, nets, comp.gain, comp.supplyHigh, comp.supplyLow);
+  if (t.equals("Transformer")) return new TransformerElement(comp, nets, comp.value, comp.ratio, comp.coupling);
   return null;
 }
 
@@ -219,6 +230,13 @@ void openPartDialog(String type, Component comp) {
     openDialog(d);
     return;
   }
+  if (type.equals("Transformer")) {
+    d.addNumber("value", "Primary inductance", "H", comp == null ? "" : siText(comp.value), "positive").example = "Examples: 10m, 100m, 1";
+    d.addNumber("ratio", "Turns ratio (secondary per primary)", "", siText(comp == null ? 1 : comp.ratio), "positive").example = "2 doubles the voltage, 0.1 steps it down 10 times";
+    d.addNumber("coupling", "Coupling", "", siText(comp == null ? 0.99 : comp.coupling), "coupling").example = "1 is perfect; real ones are about 0.95 to 0.999";
+    openDialog(d);
+    return;
+  }
   if (type.equals("OpAmp")) {
     d.addNumber("high", "Positive supply", "V", siText(comp == null ? 15 : comp.supplyHigh), null).example = "The output can't go above this";
     d.addNumber("low", "Negative supply", "V", siText(comp == null ? -15 : comp.supplyLow), "belowHigh").example = "0 for a single supply";
@@ -268,6 +286,10 @@ void applyPartValues(Component comp, Dialog d) {
     if (comp.diodeKind.equals("Zener")) comp.breakdown = d.value("breakdown");
   } else if (comp.type.equals("LED")) {
     comp.ledColor = LED_COLORS[d.field("color").pick];
+  } else if (comp.type.equals("Transformer")) {
+    comp.value = d.value("value");
+    comp.ratio = d.value("ratio");
+    comp.coupling = d.value("coupling");
   } else if (comp.type.equals("OpAmp")) {
     comp.supplyHigh = d.value("high");
     comp.supplyLow = d.value("low");
@@ -298,6 +320,7 @@ String partLabel(Component c) {
   if (t.equals("Diode")) return c.diodeKind.equals("Zener") ? c.formatValue(c.breakdown, 1) + "V zener" : c.diodeKind.toLowerCase();
   if (t.equals("LED")) return c.ledColor.toLowerCase();
   if (t.equals("OpAmp")) return supplyText(c);
+  if (t.equals("Transformer")) return "1:" + siText(c.ratio) + " " + c.formatValue(c.value, 1) + "H";
   if (t.equals("Capacitor")) return c.formatValue(c.value, 1) + "f";
   return c.formatValue(c.value, 1) + unitOf(t);
 }
@@ -321,7 +344,8 @@ String partValueText(Component c) {
   }
   if (t.equals("Potentiometer")) return eng(c.value, "Ω") + " at " + round(c.position * 100) + "%";
   if (t.equals("Diode")) return c.diodeKind.equals("Zener") ? "zener, " + eng(c.breakdown, "V") : c.diodeKind.toLowerCase();
-  if (t.equals("OpAmp")) return supplyText(c) + " supply, gain " + siText(c.gain);
+  if (t.equals("OpAmp")) return supplyText(c) + ", gain " + siText(c.gain);
+  if (t.equals("Transformer")) return "1:" + siText(c.ratio) + ", " + eng(c.value, "H") + ", k " + siText(c.coupling);
   if (t.equals("LED")) return c.ledColor.toLowerCase() + ", about " + (float) LED_VF[indexOf(LED_COLORS, c.ledColor)] + " V";
   return eng(c.value, unitOf(t));
 }
@@ -442,6 +466,25 @@ void drawSymbol(Component c) {
       line(x + 8, -26, x + 2, -25);
       line(x + 8, -26, x + 7, -20);
     }
+  } else if (t.equals("Transformer")) {
+    //leads, two coils facing each other, and the core between them
+    line(-50, -30, -20, -30);
+    line(-50, 30, -20, 30);
+    line(50, -30, 20, -30);
+    line(50, 30, 20, 30);
+    for (int y = -30; y < 30; y += 15) {
+      arc(-20, y + 7.5, 15, 15, -HALF_PI, HALF_PI);
+      arc(20, y + 7.5, 15, 15, HALF_PI, PI + HALF_PI);
+    }
+    line(-4, -32, -4, 32);
+    line(4, -32, 4, 32);
+    //dots at the start of each coil
+    pushStyle();
+    fill(0);
+    noStroke();
+    circle(-20, -38, 5);
+    circle(20, -38, 5);
+    popStyle();
   } else if (t.equals("OpAmp")) {
     triangle(-30, -36, -30, 36, 34, 0);
     line(-50, -20, -30, -20);

@@ -461,6 +461,63 @@ const PARTS = {
     },
   },
 
+  Transformer: {
+    name: "Transformer", short: "Transformer", noun: "transformer", sub: "Two coils on one core (4 pins)", prefix: "T", unit: "H",
+    pins: [[-50, -30], [-50, 30], [50, -30], [50, 30]], // primary (dot first), secondary (dot first)
+    box: [40, 40],
+    labelAt: [0, -50],
+    tagGap: 65,
+    readout: {
+      v: [0, 1], i: 0, iTo: 1,
+      extras: [{ label: "Secondary voltage", v: [2, 3] }, { label: "Secondary current", i: 2 }],
+    },
+    note: "primary, dot side minus the other; current in at the dot",
+    reactive: true,
+    defaults: { ratio: 1, coupling: 0.99 },
+    fields(c) {
+      const p = c ? c.params : this.defaults;
+      return [
+        ...valueFields(c, "Primary inductance", "H", "Examples: 10m, 100m, 1"),
+        {
+          key: "ratio", label: "Turns ratio (secondary per primary)", unit: "", value: siText(p.ratio), check: positive,
+          example: "2 doubles the voltage, 0.1 steps it down 10 times",
+        },
+        {
+          key: "coupling", label: "Coupling", unit: "", value: siText(p.coupling),
+          check: (v) => (v > 0 && v <= 1 ? null : "More than 0, up to 1"), example: "1 is perfect; real ones are about 0.95 to 0.999",
+        },
+      ];
+    },
+    apply(c, vals) {
+      c.value = vals.value;
+      c.params.ratio = vals.ratio;
+      c.params.coupling = vals.coupling;
+    },
+    label: (c) => `1:${siText(c.params.ratio)} ${formatValue(c.value, 1)}H`,
+    valueText: (c) => `1:${siText(c.params.ratio)}, ${eng(c.value, "H")}, k ${siText(c.params.coupling)}`,
+    element: (c, nets) => new TransformerElement(c, nets, { inductance: c.value, ...c.params }),
+    draw() {
+      // leads, two coils facing each other, and the core between them
+      line(-50, -30, -20, -30);
+      line(-50, 30, -20, 30);
+      line(50, -30, 20, -30);
+      line(50, 30, 20, 30);
+      for (let y = -30; y < 30; y += 15) {
+        arc(-20, y + 7.5, 15, 15, -HALF_PI, HALF_PI);
+        arc(20, y + 7.5, 15, 15, HALF_PI, PI + HALF_PI);
+      }
+      line(-4, -32, -4, 32);
+      line(4, -32, 4, 32);
+      // dots at the start of each coil
+      push();
+      fill(0);
+      noStroke();
+      circle(-20, -38, 5);
+      circle(20, -38, 5);
+      pop();
+    },
+  },
+
   OpAmp: {
     name: "Op-amp", short: "Op-amp", noun: "op-amp", sub: "Amplifier with - and + inputs", prefix: "U", unit: "V",
     pins: [[-50, -20], [-50, 20], [50, 0]], // - input, + input, output
@@ -489,7 +546,7 @@ const PARTS = {
       c.params.gain = vals.gain;
     },
     label: (c) => supplyText(c.params),
-    valueText: (c) => `${supplyText(c.params)} supply, gain ${siText(c.params.gain)}`,
+    valueText: (c) => `${supplyText(c.params)}, gain ${siText(c.params.gain)}`,
     element: (c, nets) => new OpAmpElement(c, nets, c.params),
     draw() {
       triangle(-30, -36, -30, 36, 34, 0);
@@ -510,7 +567,7 @@ function supplyText(p) {
 }
 
 // the parts that get an add button, in order (keys 1 to 9 for the first nine)
-const COMPONENT_TYPES = ["Source", "Resistor", "Capacitor", "Inductor", "Ground", "CurrentSource", "Switch", "Potentiometer", "Diode", "LED", "OpAmp"];
+const COMPONENT_TYPES = ["Source", "Resistor", "Capacitor", "Inductor", "Ground", "CurrentSource", "Switch", "Potentiometer", "Diode", "LED", "OpAmp", "Transformer"];
 
 // units of the parts' values (for labels and dialogs)
 const UNITS = {};

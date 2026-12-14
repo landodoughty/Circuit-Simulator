@@ -935,6 +935,8 @@ class Component {
   float supplyHigh = 15;//op-amp: supply rails and open-loop gain
   float supplyLow = -15;
   float gain = 1e5;
+  float ratio = 1;//transformer: secondary turns per primary turn, and coupling (0 to 1)
+  float coupling = 0.99;
   ArrayList<float[]> extras;//more values for the hover card, over time (Parts.pde extras)
   ArrayList<Float> powers;//power absorbed (sources: delivered) over time
 

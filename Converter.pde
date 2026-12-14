@@ -96,6 +96,7 @@ class Converter {
     //int index = node1 - 'B';
     //g.startingValues[index] += comp.startingValue;
 
+    g.tieIslands();
     g.display();
     println(connections);
     return g;

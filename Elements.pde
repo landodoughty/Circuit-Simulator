@@ -137,6 +137,14 @@ class Element {
   }
   boolean limited = false;
 
+  //which of its pins a current can flow between through it: groups of pins (-1 is ground). Used to
+  //find parts of the circuit with no path to ground (Graph.tieIslands).
+  int[][] pinGroups() {
+    int[] all = new int[nets.length];
+    for (int k = 0; k < nets.length; k++) all[k] = k;
+    return new int[][] {all};
+  }
+
   //forget anything remembered from a previous run
   void reset() {
   }
@@ -359,6 +367,11 @@ class CurrentSourceElement extends Element {
   String waveform;
   double value, frequency, offset;
 
+  //its current is set whatever the voltage, so it doesn't fix the voltage of anything
+  int[][] pinGroups() {
+    return new int[][] {{0}, {1}};
+  }
+
   CurrentSourceElement(Component comp, int[] nets, String waveform, double value, double frequency, double offset) {
     super(comp, nets);
     this.waveform = waveform;
@@ -401,6 +414,11 @@ class SwitchElement extends Element {
     super(comp, nets);
     this.mode = mode;
     this.time = time;
+  }
+
+  //only a switch that is always closed is always a path
+  int[][] pinGroups() {
+    return mode.equals("Closed") ? new int[][] {{0, 1}} : new int[][] {{0}, {1}};
   }
 
   int extraRows() {
@@ -463,6 +481,80 @@ class PotentiometerElement extends Element {
     double i0 = (pinVoltage(x, 0) - vw) / r0;
     double i1 = (pinVoltage(x, 1) - vw) / r1;
     return new double[] {i0, i1, -i0 - i1};
+  }
+}
+
+//----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+//transformer: two coils on one core. Primary from pin 0 to pin 1, secondary from pin 2 to pin 3; the
+//dots are at pins 0 and 2. Each coil's current (flowing in at its dotted pin) is an extra unknown.
+//  v1 = L1 di1/dt + M di2/dt,   v2 = M di1/dt + L2 di2/dt
+//L2 = L1 ratio^2 (ratio: secondary turns per primary turn), M = k sqrt(L1 L2) (k: coupling, 0 to 1).
+//Steps are written like the inductor's (trapezoidal or backward Euler).
+
+class TransformerElement extends Element {
+  double l1, l2, m;
+  double i1Prev, i2Prev, v1Prev, v2Prev;
+
+  TransformerElement(Component comp, int[] nets, double inductance, double ratio, double coupling) {
+    super(comp, nets);
+    l1 = inductance;
+    l2 = inductance * ratio * ratio;
+    //perfect coupling (k = 1) is just short of it, so the coils' equations stay independent
+    m = Math.min(coupling, 0.99999) * Math.sqrt(l1 * l2);
+    reset();
+  }
+
+  int extraRows() {
+    return 2;
+  }
+
+  boolean dynamic() {
+    return true;
+  }
+
+  //the coils aren't connected to each other
+  int[][] pinGroups() {
+    return new int[][] {{0, 1}, {2, 3}};
+  }
+
+  void reset() {
+    i1Prev = 0;
+    i2Prev = 0;
+    v1Prev = 0;
+    v2Prev = 0;
+  }
+
+  void stamp(Stamper s, Step step) {
+    int p1 = rows[0], p2 = rows[1], s1 = rows[2], s2 = rows[3];
+    int b1 = branch, b2 = branch + 1;
+    s.branchCurrent(p1, p2, b1);
+    s.branchCurrent(s1, s2, b2);
+    s.add(b1, p1, 1);
+    s.add(b1, p2, -1);
+    s.add(b2, s1, 1);
+    s.add(b2, s2, -1);
+    if (step.dc()) return;//both coils are wires
+    //trapezoidal: v + vPrev = (2/dt) (L di + M di'); backward Euler: v = (1/dt) (L di + M di')
+    boolean trap = step.trap();
+    double f = (trap ? 2 : 1) / step.dt;
+    s.add(b1, b1, -f * l1);
+    s.add(b1, b2, -f * m);
+    s.rhs(b1, -f * (l1 * i1Prev + m * i2Prev) - (trap ? v1Prev : 0));
+    s.add(b2, b1, -f * m);
+    s.add(b2, b2, -f * l2);
+    s.rhs(b2, -f * (m * i1Prev + l2 * i2Prev) - (trap ? v2Prev : 0));
+  }
+
+  void accept(double[] x, Step step) {
+    i1Prev = x[branch];
+    i2Prev = x[branch + 1];
+    v1Prev = voltageAcross(x);
+    v2Prev = pinVoltage(x, 2) - pinVoltage(x, 3);
+  }
+
+  double[] pinCurrents(double[] x, Step step) {
+    double i1 = x[branch], i2 = x[branch + 1];
+    return new double[] {i1, -i1, i2, -i2};
   }
 }
 
@@ -583,6 +675,11 @@ class OpAmpElement extends Element {
     this.gain = gain;
     mid = (high + low) / 2;
     half = (high - low) / 2;
+  }
+
+  //the inputs take no current; the output is a voltage from ground
+  int[][] pinGroups() {
+    return new int[][] {{0}, {1}, {2, -1}};
   }
 
   //V+ - V- in solution x

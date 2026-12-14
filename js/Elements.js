@@ -103,6 +103,12 @@ class Element {
     return false;
   }
 
+  // which of its pins a current can flow between through it: groups of pins (-1 is ground). Used to
+  // find parts of the circuit with no path to ground (Graph.tieIslands).
+  get pinGroups() {
+    return [this.nets.map((n, k) => k)];
+  }
+
   // forget anything remembered from a previous run
   reset() {}
 
@@ -334,6 +340,11 @@ class CurrentSourceElement extends Element {
     return waveJumps(this.wave.waveform, this.wave.frequency, t0, t1);
   }
 
+  // its current is set whatever the voltage, so it doesn't fix the voltage of anything
+  get pinGroups() {
+    return [[0], [1]];
+  }
+
   stamp(s, step) {
     s.current(this.rows[0], this.rows[1], this.valueAt(step.t) * (step.scale ?? 1));
   }
@@ -365,6 +376,11 @@ class SwitchElement extends Element {
 
   closedAt(t) {
     return switchClosedAt(this.mode, this.time, t);
+  }
+
+  // only a switch that is always closed is always a path
+  get pinGroups() {
+    return this.mode === "Closed" ? [[0, 1]] : [[0], [1]];
   }
 
   jumpsBetween(t0, t1) {
@@ -418,6 +434,79 @@ class PotentiometerElement extends Element {
     const i0 = (this.pinVoltage(x, 0) - vw) / this.r0;
     const i1 = (this.pinVoltage(x, 1) - vw) / this.r1;
     return [i0, i1, -i0 - i1];
+  }
+}
+
+//----------------------------------------------------------------------------------------------------
+// transformer: two coils on one core. Primary from pin 0 to pin 1, secondary from pin 2 to pin 3; the
+// dots are at pins 0 and 2. Each coil's current (flowing in at its dotted pin) is an extra unknown.
+//   v1 = L1 di1/dt + M di2/dt,   v2 = M di1/dt + L2 di2/dt
+// L2 = L1 ratio^2 (ratio: secondary turns per primary turn), M = k sqrt(L1 L2) (k: coupling, 0 to 1).
+// Steps are written like the inductor's (trapezoidal or backward Euler).
+
+class TransformerElement extends Element {
+  constructor(comp, nets, { inductance, ratio, coupling }) {
+    super(comp, nets);
+    this.l1 = inductance;
+    this.l2 = inductance * ratio * ratio;
+    // perfect coupling (k = 1) is just short of it, so the coils' equations stay independent
+    this.m = Math.min(coupling, 0.99999) * Math.sqrt(this.l1 * this.l2);
+    this.reset();
+  }
+
+  get extraRows() {
+    return 2;
+  }
+
+  get dynamic() {
+    return true;
+  }
+
+  // the coils aren't connected to each other
+  get pinGroups() {
+    return [[0, 1], [2, 3]];
+  }
+
+  reset() {
+    this.i1Prev = 0;
+    this.i2Prev = 0;
+    this.v1Prev = 0;
+    this.v2Prev = 0;
+  }
+
+  stamp(s, step) {
+    const [p1, p2, s1, s2] = this.rows;
+    const b1 = this.branch;
+    const b2 = this.branch + 1;
+    s.branchCurrent(p1, p2, b1);
+    s.branchCurrent(s1, s2, b2);
+    s.add(b1, p1, 1);
+    s.add(b1, p2, -1);
+    s.add(b2, s1, 1);
+    s.add(b2, s2, -1);
+    if (step.method === "dc") return; // both coils are wires
+    // trapezoidal: v + vPrev = (2/dt) (L di + M di'); backward Euler: v = (1/dt) (L di + M di')
+    const trap = step.method === "trap";
+    const f = (trap ? 2 : 1) / step.dt;
+    s.add(b1, b1, -f * this.l1);
+    s.add(b1, b2, -f * this.m);
+    s.rhs(b1, -f * (this.l1 * this.i1Prev + this.m * this.i2Prev) - (trap ? this.v1Prev : 0));
+    s.add(b2, b1, -f * this.m);
+    s.add(b2, b2, -f * this.l2);
+    s.rhs(b2, -f * (this.m * this.i1Prev + this.l2 * this.i2Prev) - (trap ? this.v2Prev : 0));
+  }
+
+  accept(x) {
+    this.i1Prev = x[this.branch];
+    this.i2Prev = x[this.branch + 1];
+    this.v1Prev = this.voltageAcross(x);
+    this.v2Prev = this.pinVoltage(x, 2) - this.pinVoltage(x, 3);
+  }
+
+  pinCurrents(x) {
+    const i1 = x[this.branch];
+    const i2 = x[this.branch + 1];
+    return [i1, -i1, i2, -i2];
   }
 }
 
@@ -534,6 +623,11 @@ class OpAmpElement extends Element {
 
   get mayLatch() {
     return true;
+  }
+
+  // the inputs take no current; the output is a voltage from ground
+  get pinGroups() {
+    return [[0], [1], [2, -1]];
   }
 
   // V+ - V- in solution x

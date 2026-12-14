@@ -69,6 +69,7 @@ class Converter {
       }
     }
 
+    g.tieIslands();
     g.display();
     return g;
   }
