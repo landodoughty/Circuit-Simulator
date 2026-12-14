@@ -62,23 +62,13 @@ class Converter {
           comp.node2.label(node2);
         }
       }
+      comp.element = null;
       if (node1!=' '&&node2!=' ') {
-
-        comp.id = g.addEdge(node1, node2, comp.value, comp.type, comp.startingValue);
-        if (comp.type=="Source") {
-          g.setSourceWave(comp.id, comp.waveform, comp.frequency, comp.offset);
+        Element el = makeElement(comp, new int[] {node1 - 'A', node2 - 'A'});
+        if (el != null) {
+          g.addElement(el);
+          comp.element = el;
         }
-      }
-      if (comp.type=="Source") {
-        g.numSources++;
-      }
-
-      if (comp.type=="Capacitor") {
-        g.numCapacitors++;
-      }
-
-      if (comp.type=="Inductor") {
-        g.numInductors++;
       }
     }
 

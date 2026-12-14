@@ -50,14 +50,14 @@ class Converter {
       if (node1 !== undefined) comp.node1.label(node1);
       if (node2 !== undefined) comp.node2.label(node2);
 
+      comp.element = null;
       if (node1 !== undefined && node2 !== undefined) {
-        comp.id = g.addEdge(node1, node2, comp.value, comp.type, comp.startingValue, {
-          waveform: comp.waveform, frequency: comp.frequency, offset: comp.offset,
-        });
+        const el = makeElement(comp, [node1, node2]);
+        if (el) {
+          g.addElement(el);
+          comp.element = el;
+        }
       }
-      if (comp.type === "Source") g.numSources++;
-      if (comp.type === "Capacitor") g.numCapacitors++;
-      if (comp.type === "Inductor") g.numInductors++;
     }
 
     g.display();

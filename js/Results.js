@@ -160,7 +160,7 @@ class Results {
       comp.designator = prefix + counts[prefix];
       const flip = comp.type === "Source" ? -1 : 1;
       const v = sim.staticCircuit ? Float64Array.of(flip * comp.voltage) : comp.voltages.map((x) => flip * x);
-      const i = sim.staticCircuit ? Float64Array.of(flip * comp.current) : comp.currents.map((x) => flip * x);
+      const i = sim.staticCircuit ? Float64Array.of(comp.current) : Float64Array.from(comp.currents);
       const item = {
         comp, name: comp.designator, v, i, selected: false, color: null, stats: null, cache: null,
         isSource: comp.type === "Source",

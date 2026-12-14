@@ -827,7 +827,7 @@ class Component {
     this.y = -10000;
     this.rotation = 0;
     this.beingPlaced = true;
-    this.id = -1;
+    this.element = null; // its part in the last simulation (Elements.js)
     this.node1 = null;
     this.node2 = null;
 

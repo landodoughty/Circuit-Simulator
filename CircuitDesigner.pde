@@ -970,7 +970,7 @@ class Component {
   boolean simulated = false;
   boolean simulatedTransient = false;
   boolean beingPlaced = true;
-  int id;
+  Element element;//its part in the last simulation (Elements.pde)
 
   CircuitNode node1;
   CircuitNode node2;

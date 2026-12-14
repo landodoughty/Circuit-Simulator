@@ -181,18 +181,12 @@ function runSimulation(maxTime, dt) {
   const placed = circuit.components.filter((comp) => !comp.beingPlaced);
 
   if (sim.staticCircuit) {
-    // set voltage and current of each resistor and source
-    const g = sim.g;
+    // voltage and current of each part
     for (const comp of placed) {
-      if (comp.type !== "Resistor" && comp.type !== "Source") continue;
-      const node1 = comp.node1.labelIndex - 1;
-      const node2 = comp.node2.labelIndex - 1;
-      let voltage = 0;
-      if (node1 >= 0) voltage += solution[node1];
-      if (node2 >= 0) voltage -= solution[node2];
-      comp.voltage = voltage;
-      // source currents are unknowns in the simulation itself
-      comp.current = comp.type === "Source" ? solution[g.size + comp.id - 1] : voltage / comp.value;
+      const el = comp.element;
+      if (!el) continue;
+      comp.voltage = el.voltageAcross(solution);
+      comp.current = sim.outputs[sim.elements.indexOf(el)][0]; // through the part from node1 to node2
       comp.simulated = true;
     }
     results.build(sim, circuit, solution);
@@ -202,40 +196,28 @@ function runSimulation(maxTime, dt) {
   }
 
   // time based circuit
-  const g = sim.g;
-  const n = sim.stride;
+  const stride = sim.stride;
   const N = sim.numPoints;
   const flat = sim.flat;
   for (const comp of placed) {
-    if (UNVALUED_TYPES.includes(comp.type)) continue;
-    const node1 = comp.node1.labelIndex - 1;
-    const node2 = comp.node2.labelIndex - 1;
+    const el = comp.element;
+    if (!el) continue;
+    const r1 = el.rows[0];
+    const r2 = el.rows[1];
     const voltages = new Float64Array(N);
     const currents = new Float64Array(N);
     const times = new Float64Array(N);
 
     // loop through time in simulation
     for (let k = 0; k < N; k++) {
-      const base = k * n;
+      const base = k * stride;
       // voltage of component is the difference between its two nodes
       let voltage = 0;
-      if (node1 >= 0) voltage += flat[base + node1];
-      if (node2 >= 0) voltage -= flat[base + node2];
+      if (r1 >= 0) voltage += flat[base + r1];
+      if (r2 >= 0) voltage -= flat[base + r2];
       voltages[k] = voltage;
-
-      if (comp.type === "Capacitor") {
-        // derivative of voltage * capacitance
-        currents[k] = k >= 1 ? (comp.value * (voltage - voltages[k - 1])) / sim.dts[k] : 0;
-      } else if (comp.type === "Resistor") {
-        // ohms law
-        currents[k] = voltage / comp.value;
-      } else if (comp.type === "Inductor") {
-        // inductor currents are unknowns in the simulation itself
-        currents[k] = flat[base + comp.id + g.size + g.numSources - 1];
-      } else if (comp.type === "Source") {
-        // source currents are unknowns too
-        currents[k] = flat[base + comp.id + g.size - 1];
-      }
+      // current through the part from node1 to node2, saved by the simulator
+      currents[k] = flat[base + sim.n + el.out];
       times[k] = sim.timeList[k];
     }
 

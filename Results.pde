@@ -279,13 +279,13 @@ class Results {
       float flip = it.isSource ? -1 : 1;
       if (sim.staticCircuit) {
         it.v = new float[] {flip * comp.voltage};
-        it.i = new float[] {flip * comp.current};
+        it.i = new float[] {comp.current};
       } else {
         it.v = new float[N];
         it.i = new float[N];
         for (int k = 0; k < N; k++) {
           it.v[k] = flip * comp.voltages.get(k);
-          it.i[k] = flip * comp.currents.get(k);
+          it.i[k] = comp.currents.get(k);
         }
       }
       items.add(it);
