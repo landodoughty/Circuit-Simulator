@@ -379,7 +379,7 @@ class Results {
     // the current the readout names flows into pin i and on to pin iTo when I > 0
     const ends = c.endPoints();
     const p1 = ends[c.def.readout.i];
-    const p2 = ends[c.def.readout.iTo];
+    const p2 = c.def.readout.iTo >= 0 ? ends[c.def.readout.iTo] : { x: c.x, y: c.y }; // -1: into the part
     let dx = Math.sign(p2.x - p1.x);
     let dy = Math.sign(p2.y - p1.y);
     const flows = Math.abs(I) > 1e-12;
@@ -1051,7 +1051,7 @@ class Results {
       fill(140);
       textSize(11);
       textAlign(LEFT, TOP);
-      text(it.isSource ? "+ side minus - side; current out of the + side" : "current through the part from its first node to its second", x + 10, ry + 2);
+      text(it.comp.def.note || (it.isSource ? "+ side minus - side; current out of the + side" : "current through the part from its first node to its second"), x + 10, ry + 2);
     }
     pop();
   }

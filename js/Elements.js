@@ -513,6 +513,82 @@ class DiodeElement extends Element {
 }
 
 //----------------------------------------------------------------------------------------------------
+// op-amp: pins 0 = - input, 1 = + input, 2 = output. No current flows into the inputs. The output is
+// a voltage (from ground) that follows gain * (V+ - V-), leveling off smoothly at the supply rails:
+//   Vout = mid + half * tanh(gain * (V+ - V-) / half)    (mid, half: middle of and half the rails' span)
+// Its current is an extra unknown: the current the output pushes out into its net.
+//
+// With positive feedback (a Schmitt trigger...) there is also a balanced answer between the rails that
+// a real op-amp can't stay at; the simulator checks for it (Simulator.settleLatches) using forced and
+// kick below.
+
+class OpAmpElement extends Element {
+  constructor(comp, nets, { gain, high, low }) {
+    super(comp, nets);
+    this.gain = gain;
+    this.mid = (high + low) / 2;
+    this.half = (high - low) / 2;
+    this.forced = null; // when set, the output is held at this voltage (to see what the circuit does)
+    this.kick = null; // when set, the next guess starts as if far out on the tanh curve at this value
+  }
+
+  get mayLatch() {
+    return true;
+  }
+
+  // V+ - V- in solution x
+  inputDiff(x) {
+    return this.pinVoltage(x, 1) - this.pinVoltage(x, 0);
+  }
+
+  // true if the output in solution x is between the rails, not leveled off at one
+  linearAt(x) {
+    return Math.abs((this.gain * this.inputDiff(x)) / this.half) < 10;
+  }
+
+  get extraRows() {
+    return 1;
+  }
+
+  get nonlinear() {
+    return true;
+  }
+
+  stamp(s, step) {
+    const [rm, rp, ro] = this.rows;
+    const br = this.branch;
+    // the output's current comes into its net from the op-amp (and its supplies, not drawn)
+    s.add(ro, br, -1);
+    if (this.forced !== null) {
+      s.add(br, ro, 1);
+      s.rhs(br, this.forced);
+      return;
+    }
+    // where on the tanh curve the guess is; past 20 it is flat (tanh(20) = 1 to 17 places), so a wild
+    // guess far out on it is pulled back, which changes nothing
+    let u = (this.gain * this.inputDiff(step.guess)) / this.half;
+    u = Math.max(-20, Math.min(20, u));
+    if (this.kick !== null) {
+      u = this.kick;
+      this.kick = null;
+    }
+    const t = Math.tanh(u);
+    const f = this.mid + this.half * t; // output voltage at the guess
+    const slope = this.gain * (1 - t * t); // how fast it changes with V+ - V-
+    const vd = (u * this.half) / this.gain;
+    // Vout - slope (V+ - V-) = f - slope vd
+    s.add(br, ro, 1);
+    s.add(br, rp, -slope);
+    s.add(br, rm, slope);
+    s.rhs(br, f - slope * vd);
+  }
+
+  pinCurrents(x) {
+    return [0, 0, -x[this.branch]];
+  }
+}
+
+//----------------------------------------------------------------------------------------------------
 // source waveforms
 
 const WAVEFORMS = ["DC", "Sine (AC)", "Square", "Triangle", "Sawtooth"];

@@ -605,6 +605,7 @@ class Dialog {
     if (f.check.equals("positive") && !(v > 0)) return "Must be more than 0";
     if (f.check.equals("nonnegative") && !(v >= 0)) return "Can't be before the start";
     if (f.check.equals("percent") && !(v >= 0 && v <= 100)) return "Between 0 and 100";
+    if (f.check.equals("belowHigh") && !(v < value("high"))) return "Must be below the positive supply";
     if (f.check.equals("step")) {
       if (!(v > 0)) return "Must be more than 0";
       float len = value("len");

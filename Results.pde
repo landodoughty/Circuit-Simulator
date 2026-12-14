@@ -549,8 +549,9 @@ class Results {
     //the current the readout names flows into pin readI and on to pin readITo when I > 0
     PVector[] e = c.endPoints();
     PartDef def = partDef(c.type);
-    float dx = Math.signum(e[def.readITo].x - e[def.readI].x);
-    float dy = Math.signum(e[def.readITo].y - e[def.readI].y);
+    PVector to = def.readITo >= 0 ? e[def.readITo] : new PVector(c.x, c.y);//-1: into the part
+    float dx = Math.signum(to.x - e[def.readI].x);
+    float dy = Math.signum(to.y - e[def.readI].y);
     if (I < 0) {
       dx = -dx;
       dy = -dy;
@@ -1214,7 +1215,9 @@ class Results {
       fill(140);
       textSize(11);
       textAlign(LEFT, TOP);
-      text(it.isSource ? "+ side minus - side; current out of the + side" : "current through the part from its first node to its second", x + 10, ry + 2);
+      String note = partDef(it.comp.type).note;
+      if (note == null) note = it.isSource ? "+ side minus - side; current out of the + side" : "current through the part from its first node to its second";
+      text(note, x + 10, ry + 2);
     }
     noFill();
   }

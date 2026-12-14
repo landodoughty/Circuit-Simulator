@@ -156,6 +156,29 @@ class Simulator {
     let x = this.newton(step, step.x ? step.x : new Float64Array(this.n), 100);
     if (!x) x = this.sourceStepping(step);
     if (!x) console.log("Unable to simulate circuit: the guesses never settled");
+    else x = this.settleLatches(step, x);
+    return x;
+  }
+
+  // An op-amp with positive feedback has a balanced answer between its rails that a real one can't stay
+  // at (the slightest noise tips it to a rail), and guesses that start there stay there. For each op-amp
+  // between its rails, nudge its output: if the input difference follows the nudge by more than
+  // 1 / gain, the feedback is positive and the balance unstable, so solve again with it started at the
+  // rail it was leaning toward.
+  settleLatches(step, x) {
+    for (const el of this.elements) {
+      if (!el.mayLatch || !el.linearAt(x)) continue;
+      const vout = el.pinVoltage(x, 2);
+      step.guess = x;
+      el.forced = vout + 1e-3;
+      const y = this.linearSolve(step);
+      el.forced = null;
+      if (!y || ((el.inputDiff(y) - el.inputDiff(x)) / 1e-3) * el.gain <= 1) continue;
+      el.kick = vout >= el.mid ? 20 : -20;
+      const z = this.newton(step, x, 100);
+      el.kick = null;
+      if (z) x = z;
+    }
     return x;
   }
 

@@ -57,9 +57,10 @@ class Converter {
       }
     }
 
-    Graph g = new Graph(connections.size());
-
+    //(joining the ground nets first, so the graph has one place per net)
     fix();
+
+    Graph g = new Graph(connections.size());
 
     //every node (not just the ones at parts) remembers its net, used to color wires by voltage
     for (int j = 0; j < connections.size(); j++) {

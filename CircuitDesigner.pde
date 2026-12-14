@@ -932,6 +932,9 @@ class Component {
   String diodeKind = "Standard";//diode: one of DIODE_KINDS
   float breakdown = 5.1;//zener voltage
   String ledColor = "Red";//LED: one of LED_COLORS
+  float supplyHigh = 15;//op-amp: supply rails and open-loop gain
+  float supplyLow = -15;
+  float gain = 1e5;
   ArrayList<float[]> extras;//more values for the hover card, over time (Parts.pde extras)
   ArrayList<Float> powers;//power absorbed (sources: delivered) over time
 

@@ -16,14 +16,15 @@ class PartDef {
   int[] box;//half width and half height of the area that picks it up
   int[] labelAt = {30, 30};//where its value label goes (in its rotated frame)
   int tagGap = 30;//how far from its center the results tag goes
-  //the voltage (from pin readV[0] to pin readV[1]) and current (into pin readI, flowing on to pin readITo)
-  //that the results show for it
+  //the voltage (from pin readV[0] to pin readV[1]; pin -1 is ground) and current (into pin readI, flowing
+  //on to pin readITo, or into the part for -1) that the results show for it
   int[] readV = {0, 1};
   int readI = 0;
   int readITo = 1;
   //more values for its hover card: {a, b} is the voltage from pin a to pin b, {k} the current into pin k
   String[] extraLabels = {};
   int[][] extraPins = {};
+  String note = null;//what its voltage and current mean, under its hover card (null: the default)
   boolean delivers = false;//sources: their power is delivered, not absorbed
   boolean noValues = false;//nothing to type in when adding it
   boolean wave = false;//has a waveform (DC, sine...)
@@ -42,7 +43,7 @@ class PartDef {
 }
 
 //the parts that get an add button, in order (keys 1 to 9 for the first nine)
-String[] PART_TYPES = {"Source", "Resistor", "Capacitor", "Inductor", "Ground", "CurrentSource", "Switch", "Potentiometer", "Diode", "LED"};
+String[] PART_TYPES = {"Source", "Resistor", "Capacitor", "Inductor", "Ground", "CurrentSource", "Switch", "Potentiometer", "Diode", "LED", "OpAmp"};
 
 String[] SWITCH_MODES = {"Closed", "Open", "Closes", "Opens"};
 String[] SWITCH_MODE_NAMES = {"Closed", "Open", "Closes at...", "Opens at..."};
@@ -90,6 +91,7 @@ HashMap<String, PartDef> makeParts() {
   d = new PartDef("Current source", "Current src", "current source", "Current: DC, sine, square and more", "I", "A", twoPins, new int[] {40, 28});
   //voltage is the out side (pin 1) minus the in side, current flows out at pin 1 (where the arrow points)
   d.readV = new int[] {1, 0};
+  d.note = "arrow end minus the other end; current out of the arrow end";
   d.delivers = true;
   d.wave = true;
   m.put("CurrentSource", d);
@@ -105,8 +107,25 @@ HashMap<String, PartDef> makeParts() {
 
   //anode (pin 0) on the left, cathode on the right, so it points right
   int[][] diodePins = {{-50, 0}, {50, 0}};
-  m.put("Diode", new PartDef("Diode", "Diode", "diode", "Standard, Schottky or Zener", "D", "V", diodePins, new int[] {40, 20}));
-  m.put("LED", new PartDef("LED", "LED", "LED", "Lights up with its current", "D", "V", diodePins, new int[] {40, 24}));
+  d = new PartDef("Diode", "Diode", "diode", "Standard, Schottky or Zener", "D", "V", diodePins, new int[] {40, 20});
+  d.note = "anode minus cathode; current from anode to cathode";
+  m.put("Diode", d);
+  d = new PartDef("LED", "LED", "LED", "Lights up with its current", "D", "V", diodePins, new int[] {40, 24});
+  d.note = "anode minus cathode; current from anode to cathode";
+  m.put("LED", d);
+
+  d = new PartDef("Op-amp", "Op-amp", "op-amp", "Amplifier with - and + inputs", "U", "V", new int[][] {{-50, -20}, {-50, 20}, {50, 0}}, new int[] {40, 36});
+  //output voltage (from ground) and the current the output pushes out
+  d.readV = new int[] {2, -1};
+  d.readI = 2;
+  d.readITo = -1;
+  d.labelAt = new int[] {0, -48};
+  d.tagGap = 60;
+  d.extraLabels = new String[] {"Input difference"};
+  d.note = "output from ground; current into the output (< 0 flows out)";
+  d.extraPins = new int[][] {{1, 0}};
+  d.delivers = true;//its power comes from its supplies
+  m.put("OpAmp", d);
   return m;
 }
 
@@ -135,6 +154,7 @@ Element makeElement(Component comp, int[] nets) {
     return new DiodeElement(comp, nets, DIODE_MODELS[k][0], DIODE_MODELS[k][1], comp.diodeKind.equals("Zener") ? comp.breakdown : 0);
   }
   if (t.equals("LED")) return new DiodeElement(comp, nets, LED_VF[indexOf(LED_COLORS, comp.ledColor)], 2, 0);
+  if (t.equals("OpAmp")) return new OpAmpElement(comp, nets, comp.gain, comp.supplyHigh, comp.supplyLow);
   return null;
 }
 
@@ -199,6 +219,13 @@ void openPartDialog(String type, Component comp) {
     openDialog(d);
     return;
   }
+  if (type.equals("OpAmp")) {
+    d.addNumber("high", "Positive supply", "V", siText(comp == null ? 15 : comp.supplyHigh), null).example = "The output can't go above this";
+    d.addNumber("low", "Negative supply", "V", siText(comp == null ? -15 : comp.supplyLow), "belowHigh").example = "0 for a single supply";
+    d.addNumber("gain", "Open-loop gain", "", siText(comp == null ? 1e5 : comp.gain), "positive").example = "Usually 100k or more";
+    openDialog(d);
+    return;
+  }
   if (type.equals("LED")) {
     d.addChoice("color", "Colour", LED_COLORS, comp == null ? 0 : indexOf(LED_COLORS, comp.ledColor));
     openDialog(d);
@@ -241,6 +268,10 @@ void applyPartValues(Component comp, Dialog d) {
     if (comp.diodeKind.equals("Zener")) comp.breakdown = d.value("breakdown");
   } else if (comp.type.equals("LED")) {
     comp.ledColor = LED_COLORS[d.field("color").pick];
+  } else if (comp.type.equals("OpAmp")) {
+    comp.supplyHigh = d.value("high");
+    comp.supplyLow = d.value("low");
+    comp.gain = d.value("gain");
   } else {
     comp.value = d.value("value");
     comp.startingValue = d.field("start") == null ? 0 : d.value("start");
@@ -266,6 +297,7 @@ String partLabel(Component c) {
   if (t.equals("Potentiometer")) return c.formatValue(c.value, 1) + "Ω " + round(c.position * 100) + "%";
   if (t.equals("Diode")) return c.diodeKind.equals("Zener") ? c.formatValue(c.breakdown, 1) + "V zener" : c.diodeKind.toLowerCase();
   if (t.equals("LED")) return c.ledColor.toLowerCase();
+  if (t.equals("OpAmp")) return supplyText(c);
   if (t.equals("Capacitor")) return c.formatValue(c.value, 1) + "f";
   return c.formatValue(c.value, 1) + unitOf(t);
 }
@@ -289,6 +321,7 @@ String partValueText(Component c) {
   }
   if (t.equals("Potentiometer")) return eng(c.value, "Ω") + " at " + round(c.position * 100) + "%";
   if (t.equals("Diode")) return c.diodeKind.equals("Zener") ? "zener, " + eng(c.breakdown, "V") : c.diodeKind.toLowerCase();
+  if (t.equals("OpAmp")) return supplyText(c) + " supply, gain " + siText(c.gain);
   if (t.equals("LED")) return c.ledColor.toLowerCase() + ", about " + (float) LED_VF[indexOf(LED_COLORS, c.ledColor)] + " V";
   return eng(c.value, unitOf(t));
 }
@@ -403,13 +436,28 @@ void drawSymbol(Component c) {
       popStyle();
     }
     drawDiode();
-    //two arrows pointing out
+    //two arrows pointing out (LED)
     for (int x = -4; x <= 6; x += 10) {
       line(x, -16, x + 8, -26);
       line(x + 8, -26, x + 2, -25);
       line(x + 8, -26, x + 7, -20);
     }
+  } else if (t.equals("OpAmp")) {
+    triangle(-30, -36, -30, 36, 34, 0);
+    line(-50, -20, -30, -20);
+    line(-50, 20, -30, 20);
+    line(34, 0, 50, 0);
+    //- and + by the inputs
+    line(-25, -20, -17, -20);
+    line(-25, 20, -17, 20);
+    line(-21, 16, -21, 24);
   }
+}
+
+//"±15V", or "0V to 5V" for supplies that aren't balanced
+String supplyText(Component c) {
+  if (c.supplyHigh == -c.supplyLow) return "±" + c.formatValue(c.supplyHigh, 1) + "V";
+  return c.formatValue(c.supplyLow, 1) + "V to " + c.formatValue(c.supplyHigh, 1) + "V";
 }
 
 //triangle pointing right at the bar

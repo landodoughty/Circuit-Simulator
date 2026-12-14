@@ -18,8 +18,10 @@
 //   label(c)        text drawn next to it; longLabel: put it under the part
 //   valueText(c)    its settings in the results list
 //   element(c, nets) its element for the simulation (null if it isn't simulated)
-//   readout         the voltage (from pin v[0] to pin v[1]) and current (into pin i, flowing on to pin
-//                   iTo) that the results show for it, and extras: more rows for its hover card
+//   readout         the voltage (from pin v[0] to pin v[1]; pin -1 is ground) and current (into pin i,
+//                   flowing on to pin iTo, or into the part for -1) that the results show for it, and
+//                   extras: more rows for its hover card
+//   note            what its voltage and current mean, under its hover card (has a default)
 //   delivers        true for sources: their power is delivered, not absorbed
 
 const positive = (v) => (v > 0 ? null : "Must be more than 0");
@@ -115,6 +117,7 @@ const TWO_PIN_READOUT = { v: [0, 1], i: 0, iTo: 1 };
 // anode (pin 0) on the left, cathode on the right, so it points right
 const DIODE_PINS = [[-50, 0], [50, 0]];
 const DIODE_KINDS = ["Standard", "Schottky", "Zener"];
+const DIODE_NOTE = "anode minus cathode; current from anode to cathode";
 // forward voltage at 10 mA and ideality factor of each kind (Elements.js DiodeElement)
 const DIODE_MODELS = {
   Standard: { vf: 0.7, n: 1.8 },
@@ -269,6 +272,7 @@ const PARTS = {
     wave: true,
     // voltage is the out side (pin 1) minus the in side, current flows out at pin 1 (where the arrow points)
     readout: { v: [1, 0], i: 0, iTo: 1 },
+    note: "arrow end minus the other end; current out of the arrow end",
     delivers: true,
     fields: (c) => waveFields(c, "A", "current", "Examples: 10m, 1, -500u"),
     focus: (c) => (c ? 1 : 0),
@@ -382,6 +386,7 @@ const PARTS = {
     box: [40, 20],
     // voltage from anode to cathode, current through it from anode to cathode
     readout: TWO_PIN_READOUT,
+    note: DIODE_NOTE,
     defaults: { kind: "Standard", breakdown: 5.1 },
     fields(c) {
       const p = c ? c.params : this.defaults;
@@ -419,6 +424,7 @@ const PARTS = {
     pins: DIODE_PINS,
     box: [40, 24],
     readout: TWO_PIN_READOUT,
+    note: DIODE_NOTE,
     defaults: { color: "Red" },
     fields(c) {
       const p = c ? c.params : this.defaults;
@@ -430,6 +436,7 @@ const PARTS = {
     label: (c) => c.params.color.toLowerCase(),
     valueText: (c) => `${c.params.color.toLowerCase()}, about ${LED_MODELS[c.params.color].vf} V`,
     element: (c, nets) => new DiodeElement(c, nets, LED_MODELS[c.params.color]),
+    // (draw below)
     draw(c) {
       // glows with its current at the results' time cursor (full at 20 mA)
       const i = typeof results !== "undefined" ? results.currentOf(c) : null;
@@ -453,10 +460,57 @@ const PARTS = {
       }
     },
   },
+
+  OpAmp: {
+    name: "Op-amp", short: "Op-amp", noun: "op-amp", sub: "Amplifier with - and + inputs", prefix: "U", unit: "V",
+    pins: [[-50, -20], [-50, 20], [50, 0]], // - input, + input, output
+    box: [40, 36],
+    labelAt: [0, -48],
+    tagGap: 60,
+    // output voltage (from ground) and the current the output pushes out
+    readout: { v: [2, -1], i: 2, iTo: -1, extras: [{ label: "Input difference", v: [1, 0] }] },
+    note: "output from ground; current into the output (< 0 flows out)",
+    delivers: true, // its power comes from its supplies
+    defaults: { high: 15, low: -15, gain: 1e5 },
+    fields(c) {
+      const p = c ? c.params : this.defaults;
+      return [
+        { key: "high", label: "Positive supply", unit: "V", value: siText(p.high), example: "The output can't go above this" },
+        {
+          key: "low", label: "Negative supply", unit: "V", value: siText(p.low), example: "0 for a single supply",
+          check: (v, vals) => (v < vals.high ? null : "Must be below the positive supply"),
+        },
+        { key: "gain", label: "Open-loop gain", unit: "", value: siText(p.gain), check: positive, example: "Usually 100k or more" },
+      ];
+    },
+    apply(c, vals) {
+      c.params.high = vals.high;
+      c.params.low = vals.low;
+      c.params.gain = vals.gain;
+    },
+    label: (c) => supplyText(c.params),
+    valueText: (c) => `${supplyText(c.params)} supply, gain ${siText(c.params.gain)}`,
+    element: (c, nets) => new OpAmpElement(c, nets, c.params),
+    draw() {
+      triangle(-30, -36, -30, 36, 34, 0);
+      line(-50, -20, -30, -20);
+      line(-50, 20, -30, 20);
+      line(34, 0, 50, 0);
+      // - and + by the inputs
+      line(-25, -20, -17, -20);
+      line(-25, 20, -17, 20);
+      line(-21, 16, -21, 24);
+    },
+  },
 };
 
+// "±15V", or "0V to 5V" for supplies that aren't balanced
+function supplyText(p) {
+  return p.high === -p.low ? `±${formatValue(p.high, 1)}V` : `${formatValue(p.low, 1)}V to ${formatValue(p.high, 1)}V`;
+}
+
 // the parts that get an add button, in order (keys 1 to 9 for the first nine)
-const COMPONENT_TYPES = ["Source", "Resistor", "Capacitor", "Inductor", "Ground", "CurrentSource", "Switch", "Potentiometer", "Diode", "LED"];
+const COMPONENT_TYPES = ["Source", "Resistor", "Capacitor", "Inductor", "Ground", "CurrentSource", "Switch", "Potentiometer", "Diode", "LED", "OpAmp"];
 
 // units of the parts' values (for labels and dialogs)
 const UNITS = {};

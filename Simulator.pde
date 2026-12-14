@@ -140,6 +140,7 @@ class Simulator {
 
   //voltage at pin k of an element in saved step s
   double pinVoltage(Element el, int k, int s) {
+    if (k < 0) return 0;//ground
     int r = el.rows[k];
     return r >= 0 ? resultList.get(s)[r] : 0;
   }
@@ -160,6 +161,33 @@ class Simulator {
     double[] x = newton(step, step.x != null ? step.x : new double[n], 100);
     if (x == null) x = sourceStepping(step);
     if (x == null) println("Unable to simulate circuit: the guesses never settled");
+    else x = settleLatches(step, x);
+    return x;
+  }
+
+  //An op-amp with positive feedback has a balanced answer between its rails that a real one can't stay
+  //at (the slightest noise tips it to a rail), and guesses that start there stay there. For each op-amp
+  //between its rails, nudge its output: if the input difference follows the nudge by more than
+  //1 / gain, the feedback is positive and the balance unstable, so solve again with it started at the
+  //rail it was leaning toward.
+  double[] settleLatches(Step step, double[] x) {
+    for (Element e : elements) {
+      if (!(e instanceof OpAmpElement)) continue;
+      OpAmpElement el = (OpAmpElement) e;
+      if (!el.linearAt(x)) continue;
+      double vout = el.pinVoltage(x, 2);
+      step.guess = x;
+      el.forcing = true;
+      el.forced = vout + 1e-3;
+      double[] y = linearSolve(step);
+      el.forcing = false;
+      if (y == null || (el.inputDiff(y) - el.inputDiff(x)) / 1e-3 * el.gain <= 1) continue;
+      el.kicking = true;
+      el.kick = vout >= el.mid ? 20 : -20;
+      double[] z = newton(step, x, 100);
+      el.kicking = false;
+      if (z != null) x = z;
+    }
     return x;
   }
 

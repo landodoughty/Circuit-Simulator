@@ -562,6 +562,81 @@ class DiodeElement extends Element {
 }
 
 //----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+//op-amp: pins 0 = - input, 1 = + input, 2 = output. No current flows into the inputs. The output is
+//a voltage (from ground) that follows gain * (V+ - V-), leveling off smoothly at the supply rails:
+//  Vout = mid + half * tanh(gain * (V+ - V-) / half)    (mid, half: middle of and half the rails' span)
+//Its current is an extra unknown: the current the output pushes out into its net.
+//
+//With positive feedback (a Schmitt trigger...) there is also a balanced answer between the rails that
+//a real op-amp can't stay at; the simulator checks for it (Simulator.settleLatches) using forced and
+//kick below.
+
+class OpAmpElement extends Element {
+  double gain, mid, half;
+  boolean forcing = false;//when set, the output is held at forced (to see what the circuit does)
+  double forced;
+  boolean kicking = false;//when set, the next guess starts as if far out on the tanh curve at kick
+  double kick;
+
+  OpAmpElement(Component comp, int[] nets, double gain, double high, double low) {
+    super(comp, nets);
+    this.gain = gain;
+    mid = (high + low) / 2;
+    half = (high - low) / 2;
+  }
+
+  //V+ - V- in solution x
+  double inputDiff(double[] x) {
+    return pinVoltage(x, 1) - pinVoltage(x, 0);
+  }
+
+  //true if the output in solution x is between the rails, not leveled off at one
+  boolean linearAt(double[] x) {
+    return Math.abs(gain * inputDiff(x) / half) < 10;
+  }
+
+  int extraRows() {
+    return 1;
+  }
+
+  boolean nonlinear() {
+    return true;
+  }
+
+  void stamp(Stamper s, Step step) {
+    int rm = rows[0], rp = rows[1], ro = rows[2];
+    //the output's current comes into its net from the op-amp (and its supplies, not drawn)
+    s.add(ro, branch, -1);
+    if (forcing) {
+      s.add(branch, ro, 1);
+      s.rhs(branch, forced);
+      return;
+    }
+    //where on the tanh curve the guess is; past 20 it is flat (tanh(20) = 1 to 17 places), so a wild
+    //guess far out on it is pulled back, which changes nothing
+    double u = gain * inputDiff(step.guess) / half;
+    u = Math.max(-20, Math.min(20, u));
+    if (kicking) {
+      u = kick;
+      kicking = false;
+    }
+    double t = Math.tanh(u);
+    double f = mid + half * t;//output voltage at the guess
+    double slope = gain * (1 - t * t);//how fast it changes with V+ - V-
+    double vd = u * half / gain;
+    //Vout - slope (V+ - V-) = f - slope vd
+    s.add(branch, ro, 1);
+    s.add(branch, rp, -slope);
+    s.add(branch, rm, slope);
+    s.rhs(branch, f - slope * vd);
+  }
+
+  double[] pinCurrents(double[] x, Step step) {
+    return new double[] {0, 0, -x[branch]};
+  }
+}
+
+//----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 //source waveforms
 
 String[] WAVEFORMS = {"DC", "Sine (AC)", "Square", "Triangle", "Sawtooth"};
