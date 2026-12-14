@@ -114,6 +114,7 @@ class Results {
 
   clear() {
     this.kind = null; // null, "dc" or "transient"
+    this.live = null; // the live run these results follow (Live.js), while it runs
     this.items = []; // one per simulated part
     this.probes = []; // one per measured voltage that has both its nodes in these results
     this.byComp = new Map();
@@ -195,12 +196,7 @@ class Results {
         for (let k = 0; k < N; k++) v[k] = sim.flat[k * sim.stride + j - 1];
       }
       for (const x of v) maxAbs = Math.max(maxAbs, Math.abs(x));
-      // the tag goes on the top-left terminal of a part in the net
-      const terminals = nodes.filter((n) => circuit.components.some((c) => !c.beingPlaced && c.pins.includes(n)));
-      let at = null;
-      for (const n of terminals) if (!at || n.y < at.y || (n.y === at.y && n.x < at.x)) at = n;
-      const part = at ? circuit.components.find((c) => !c.beingPlaced && c.pins.includes(at)) : null;
-      this.nets.push({ index: j, name: String.fromCharCode(65 + j), v, at, part });
+      this.addNet(nodes, j, v, circuit);
     });
     this.maxAbsV = maxAbs || 1;
 
@@ -212,6 +208,108 @@ class Results {
       for (const it of start) this.select(it, true);
     }
     this.buildProbes();
+  }
+
+  // a net's row: its voltage over time, and where its tag goes (the top-left terminal of a part in it)
+  addNet(nodes, j, v, circuit) {
+    const terminals = nodes.filter((n) => circuit.components.some((c) => !c.beingPlaced && c.pins.includes(n)));
+    let at = null;
+    for (const n of terminals) if (!at || n.y < at.y || (n.y === at.y && n.x < at.x)) at = n;
+    const part = at ? circuit.components.find((c) => !c.beingPlaced && c.pins.includes(at)) : null;
+    this.nets.push({ index: j, name: String.fromCharCode(65 + j), v, at, part });
+  }
+
+  // ----- live runs (Live.js): the results grow every frame -----
+
+  // results that follow a live run. keep: tick the same parts as before (the circuit was rebuilt)
+  buildLive(lv, keep) {
+    const was = keep ? new Set(this.items.filter((it) => it.selected).map((it) => it.comp)) : null;
+    const touched = keep ? new Set(this.items.filter((it) => it.touched).map((it) => it.comp)) : new Set();
+    this.clear();
+    this.kind = "transient";
+    this.live = lv;
+    this.times = lv.times;
+    const counts = {};
+    for (const comp of circuit.components) {
+      const tr = lv.tracks.get(comp);
+      if (comp.beingPlaced || !tr) continue;
+      const prefix = comp.def.prefix;
+      if (!prefix) continue;
+      counts[prefix] = (counts[prefix] || 0) + 1;
+      comp.designator = prefix + counts[prefix];
+      const item = {
+        comp, name: comp.designator, v: tr.v, i: tr.i, p: tr.p, extras: tr.extras,
+        selected: false, color: null, stats: null, cache: null, isSource: !!comp.def.delivers,
+        touched: touched.has(comp), // ticked or unticked by hand: not ticked when it starts changing
+        checked: 0, // points already looked at for a change
+      };
+      this.items.push(item);
+      this.byComp.set(comp, item);
+      if (was && was.has(comp)) this.select(item, true);
+    }
+    lv.nets.forEach((nodes, j) => this.addNet(nodes, j, lv.netV[j], circuit));
+    this.buildProbes();
+    this.refreshLive();
+  }
+
+  // new points came in: follow the end (unless paused), and tick every part as it starts changing
+  refreshLive() {
+    const lv = this.live;
+    if (!lv) return;
+    const ts = this.times;
+    if (!ts.length) return;
+    this.endT = ts[ts.length - 1];
+    if (!lv.paused) {
+      const span = LIVE_VIEW_SECONDS * lv.speed;
+      const t0 = Math.max(ts[0], this.endT - span);
+      this.view = { t0, t1: t0 + span };
+      this.t = this.endT;
+    } else if (this.t > this.endT || this.t < ts[0]) {
+      this.t = this.endT;
+    }
+    this.maxAbsV = lv.maxAbs || 1;
+    for (const p of this.probes) {
+      const a = this.netNamed(p.spec.a).v;
+      const b = this.netNamed(p.spec.b).v;
+      const n = Math.min(a.length, b.length);
+      const v = new Float64Array(n);
+      for (let k = 0; k < n; k++) v[k] = a[k] - b[k];
+      p.v = v;
+    }
+    for (const it of this.rows) {
+      it.cache = null;
+      it.stats = null;
+      it.statsCache = null;
+    }
+    for (const it of this.items) {
+      if (it.selected || it.touched) continue;
+      // trimming drops points from the front, so look again from the start if needed
+      if (it.checked > it.v.length) it.checked = 0;
+      const lo = Math.max(1, it.checked);
+      const changed = (vals) => {
+        const ref = vals[0];
+        for (let k = lo; k < vals.length; k++) {
+          if (Math.abs(vals[k] - ref) > 1e-6 * Math.max(Math.abs(ref), Math.abs(vals[k])) + 1e-12) return true;
+        }
+        return false;
+      };
+      if (changed(it.v) || changed(it.i)) this.select(it, true);
+      it.checked = it.v.length;
+    }
+  }
+
+  // the live run stopped: what it recorded stays, as a time-based result
+  endLive() {
+    if (!this.live) return;
+    this.live = null;
+    for (const it of this.rows) it.cache = null;
+    if (this.times && this.times.length) this.setView(this.view.t0, this.view.t1);
+  }
+
+  // tick or untick a row by hand
+  toggleRow(row) {
+    row.touched = true;
+    this.select(row, !row.selected);
   }
 
   // ----- measured voltages between two nodes -----
@@ -229,7 +327,7 @@ class Results {
       const b = this.netNamed(sp.b).v;
       const v = new Float64Array(a.length);
       for (let k = 0; k < v.length; k++) v[k] = a[k] - b[k];
-      const p = { spec: sp, isProbe: true, name: `${sp.a}−${sp.b}`, v, i: null, selected: false, color: null, cache: null, stats: null };
+      const p = { spec: sp, isProbe: true, touched: true, name: `${sp.a}−${sp.b}`, v, i: null, selected: false, color: null, cache: null, stats: null };
       this.probes.push(p);
       if (sp.selected) this.select(p, true);
     }
@@ -237,6 +335,7 @@ class Results {
 
   // tick (on) or untick every row of the list
   selectAll(on) {
+    for (const it of this.rows) it.touched = true;
     for (const it of this.rows) if (it.selected !== on) this.select(it, on);
     if (!on) this.focusItem = null;
   }
@@ -416,7 +515,7 @@ class Results {
   // ----- per frame -----
 
   update() {
-    if (!this.transient || !this.playing) return;
+    if (!this.transient || !this.playing || this.live) return;
     const span = this.view.t1 - this.view.t0;
     let t = this.t + (span / PLAY_SECONDS) * (deltaTime / 1000);
     if (t >= Math.min(this.view.t1, this.endT)) {
@@ -427,6 +526,10 @@ class Results {
   }
 
   togglePlay() {
+    if (this.live) {
+      this.live.togglePause();
+      return;
+    }
     if (!this.transient) return;
     if (!this.playing && this.t >= Math.min(this.view.t1, this.endT)) this.t = this.view.t0;
     this.playing = !this.playing;
@@ -672,14 +775,18 @@ class Results {
     textSize(14);
     textAlign(LEFT, CENTER);
     textStyle(BOLD);
-    const title = this.transient ? "Results · time based" : "Results · DC";
+    const lv = this.live;
+    const title = lv ? "Results · live" : this.transient ? "Results · time based" : "Results · DC";
     text(title, 12, top + RESULTS_HEADER_H / 2);
     const titleW = textWidth(title);
     textStyle(NORMAL);
     textSize(12);
     fill(90);
     let info;
-    if (this.transient) {
+    if (lv) {
+      info = `t = ${eng(this.t, "s", 4)}   ·   ${engShort(lv.speed, "s")} per second${lv.slow ? " (running slower: the circuit takes too long)" : ""}   ·   ` +
+        (lv.paused ? "paused: click the plot to move the time" : "click a switch to flip it, scroll over a pot to turn it");
+    } else if (this.transient) {
       info = `t = ${eng(this.t, "s", 4)}   ·   0 to ${eng(this.endT, "s")}, ${this.times.length.toLocaleString("en-US")} points   ·   ` +
         "click the plot to move the time, scroll it to zoom";
     } else {
@@ -693,7 +800,13 @@ class Results {
     xr -= this.headerButton("✕", xr, by, () => { this.hidden = true; }) + 6;
     xr -= this.headerButton(this.collapsed ? "▴ Show" : "▾ Hide", xr, by, () => { this.collapsed = !this.collapsed; }) + 6;
     if (!this.collapsed) xr -= this.headerButton("+ Measure", xr, by, () => this.openMeasure()) + 6;
-    if (this.transient && !this.collapsed) {
+    if (lv) {
+      xr -= this.headerButton("■ Stop", xr, by, () => stopLive()) + 6;
+      xr -= this.headerButton(lv.paused ? "▶ Run" : "❚❚ Pause", xr, by, () => this.togglePlay()) + 6;
+      xr -= this.headerButton("Faster", xr, by, () => lv.faster(1)) + 6;
+      xr -= this.headerButton("Slower", xr, by, () => lv.faster(-1)) + 6;
+      if (lv.paused && this.isZoomed()) xr -= this.headerButton("Fit", xr, by, () => this.setView(this.times[0], this.endT)) + 6;
+    } else if (this.transient && !this.collapsed) {
       if (this.isZoomed()) xr -= this.headerButton("Fit", xr, by, () => this.setView(this.times[0], this.endT)) + 6;
       xr -= this.headerButton(this.playing ? "❚❚ Pause" : "▶ Play", xr, by, () => this.togglePlay()) + 6;
     }
@@ -903,7 +1016,7 @@ class Results {
       if (it.isProbe) {
         this.drawProbeRow(it, y, 32, 72, colV, colI + 2, true);
         const row = it;
-        this.hits.push({ x: 0, y: rowTop, w: lw, h: RESULTS_ROW_H, action: () => this.select(row, !row.selected) });
+        this.hits.push({ x: 0, y: rowTop, w: lw, h: RESULTS_ROW_H, action: () => this.toggleRow(row) });
         y += RESULTS_ROW_H;
         continue;
       }
@@ -921,7 +1034,7 @@ class Results {
       fill(CURRENT_COLOR);
       text(eng(this.valueAt(it.i), "A"), colI, y);
       const row = it;
-      this.hits.push({ x: 0, y: rowTop, w: lw, h: RESULTS_ROW_H, action: () => this.select(row, !row.selected) });
+      this.hits.push({ x: 0, y: rowTop, w: lw, h: RESULTS_ROW_H, action: () => this.toggleRow(row) });
       y += RESULTS_ROW_H;
     }
     if (all.length > maxRows) {
@@ -1221,6 +1334,7 @@ class Results {
     for (const h of this.hits) {
       if (mx >= h.x && mx <= h.x + h.w && my >= h.y && my <= h.y + h.h) {
         if (h.scope) {
+          if (this.live && !this.live.paused) this.live.togglePause();
           this.scopeDrag = true;
           this.playing = false;
           this.setCursor(this.xToTime(mx, this.scopeRect()));
@@ -1254,6 +1368,7 @@ class Results {
     if (this.transient && !this.collapsed) {
       const s = this.scopeRect();
       if (mx >= s.x && mx <= s.x + s.w) {
+        if (this.live && !this.live.paused) this.live.togglePause(); // zooming looks back in time
         const t = this.xToTime(mx, s);
         const f = delta > 0 ? 1.25 : 0.8;
         this.setView(t - (t - this.view.t0) * f, t + (this.view.t1 - t) * f);
@@ -1271,6 +1386,15 @@ class Results {
       return true;
     }
     if (!this.active || !this.transient) return false;
+    if (this.live) {
+      if (k === "[" || k === "]") {
+        this.live.faster(k === "]" ? 1 : -1);
+        return true;
+      }
+      // looking around in time pauses the run first
+      const looks = [LEFT_ARROW, RIGHT_ARROW, 38, 40, 36, 35].includes(code) || ["t", "v", "c", "f"].includes(k.toLowerCase());
+      if (looks && !this.live.paused) this.live.togglePause();
+    }
     const span = this.view.t1 - this.view.t0;
     if (code === 32 || k === " ") {
       this.togglePlay();

@@ -149,6 +149,10 @@ class Element {
   void reset() {
   }
 
+  //carry on from old, the same part's element in the solver this one replaces (live runs)
+  void carry(Element old) {
+  }
+
   //true if the element jumps suddenly somewhere in the time after t0 up to t1 (a square wave's edge...)
   boolean jumpsBetween(double t0, double t1) {
     return false;
@@ -273,6 +277,11 @@ class CapacitorElement extends Element {
     iPrev = 0;
   }
 
+  void carry(Element old) {
+    vPrev = ((CapacitorElement) old).vPrev;
+    iPrev = ((CapacitorElement) old).iPrev;
+  }
+
   //conductance and current source standing in for the capacitor over this step: i = g * v - iEq
   double g(Step step) {
     return (step.trap() ? 2 : 1) * farads / step.dt;
@@ -328,6 +337,11 @@ class InductorElement extends Element {
   void reset() {
     iPrev = startAmps;
     vPrev = 0;
+  }
+
+  void carry(Element old) {
+    iPrev = ((InductorElement) old).iPrev;
+    vPrev = ((InductorElement) old).vPrev;
   }
 
   void stamp(Stamper s, Step step) {
@@ -522,6 +536,14 @@ class TransformerElement extends Element {
     i2Prev = 0;
     v1Prev = 0;
     v2Prev = 0;
+  }
+
+  void carry(Element old) {
+    TransformerElement o = (TransformerElement) old;
+    i1Prev = o.i1Prev;
+    i2Prev = o.i2Prev;
+    v1Prev = o.v1Prev;
+    v2Prev = o.v2Prev;
   }
 
   void stamp(Stamper s, Step step) {

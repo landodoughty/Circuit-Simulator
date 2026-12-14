@@ -112,6 +112,9 @@ class Element {
   // forget anything remembered from a previous run
   reset() {}
 
+  // carry on from old, the same part's element in the solver this one replaces (live runs)
+  carry(old) {}
+
   // true if the element jumps suddenly somewhere in the time after t0 up to t1 (a square wave's edge...)
   jumpsBetween(t0, t1) {
     return false;
@@ -225,6 +228,11 @@ class CapacitorElement extends Element {
     this.iPrev = 0; // current at the end of the previous step
   }
 
+  carry(old) {
+    this.vPrev = old.vPrev;
+    this.iPrev = old.iPrev;
+  }
+
   // conductance and current source standing in for the capacitor over this step: i = g * v - iEq
   companion(step) {
     if (step.method === "trap") {
@@ -280,6 +288,11 @@ class InductorElement extends Element {
   reset() {
     this.iPrev = this.startAmps; // current at the end of the previous step
     this.vPrev = 0; // voltage at the end of the previous step
+  }
+
+  carry(old) {
+    this.iPrev = old.iPrev;
+    this.vPrev = old.vPrev;
   }
 
   stamp(s, step) {
@@ -472,6 +485,13 @@ class TransformerElement extends Element {
     this.i2Prev = 0;
     this.v1Prev = 0;
     this.v2Prev = 0;
+  }
+
+  carry(old) {
+    this.i1Prev = old.i1Prev;
+    this.i2Prev = old.i2Prev;
+    this.v1Prev = old.v1Prev;
+    this.v2Prev = old.v2Prev;
   }
 
   stamp(s, step) {

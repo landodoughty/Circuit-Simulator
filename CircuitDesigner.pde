@@ -59,6 +59,7 @@ class Circuit {
     movingWires.clear();
     dragCurve = null;
     sim = null;
+    live = null;
     results.clear();
     resetView();
   }
@@ -421,6 +422,7 @@ class Circuit {
     }
     if (mouseButton != LEFT) return false;
     Component comp = hoverComponent();
+    if (liveClick(comp)) return true;//flips a switch while running live
     if (comp != null) {
       pickUp(comp);
       return true;
@@ -679,6 +681,11 @@ class Circuit {
 
   //the circuit changed so old simulation results no longer apply
   void invalidateResults() {
+    //a live run carries on with the changed circuit
+    if (live != null) {
+      live.dirty = true;
+      return;
+    }
     for (Component comp : components) {
       comp.simulated = false;
       comp.simulatedTransient = false;

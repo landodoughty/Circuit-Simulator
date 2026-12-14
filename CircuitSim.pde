@@ -59,6 +59,7 @@ void mouseWheel(MouseEvent event) {
   float count = event.getCount();
   if (results.handleWheel(mouseX, mouseY, count)) return;
   if (sidebar.contains(mouseX, mouseY)) return;
+  if (liveScroll(liveTarget(), count)) return;
   if (count < 0) zoomAt(mouseX, mouseY, 1.1);
   if (count > 0) zoomAt(mouseX, mouseY, 1 / 1.1);
 }
@@ -68,6 +69,7 @@ void draw() {
 
   //update and show circuit, then the panels on top of it and any dialog on top of everything
   results.update();
+  updateLive();
   c.update();
   c.showCircuit();
   results.drawPanel();
@@ -92,13 +94,14 @@ void draw() {
 void updateCursor() {
   boolean hand;
   if (dialog != null) hand = dialog.overClickable(mouseX, mouseY);
-  else hand = sidebar.overClickable(mouseX, mouseY) || results.overClickable(mouseX, mouseY);
+  else hand = sidebar.overClickable(mouseX, mouseY) || results.overClickable(mouseX, mouseY) || liveTarget() != null;
   cursor(hand ? HAND : ARROW);
 }
 
 //simulate button or S: anything half done (a wire being drawn, a part being placed) is finished first
 void requestSimulation() {
   if (dialog != null) return;
+  stopLive();
   c.finishEditing();
   startSimulation();
 }
@@ -272,6 +275,8 @@ void keyPressed() {
     c.requestAdd(PART_TYPES[key - '1']);
   } else if (key == 's' || key == 'S') {
     requestSimulation();
+  } else if (key == 'l' || key == 'L') {
+    toggleLive();
   } else if ((key == 'r' || key == 'R') && c.movingComp != null) {
     //rotate a component being moved
     c.movingComp.rotation += 90;

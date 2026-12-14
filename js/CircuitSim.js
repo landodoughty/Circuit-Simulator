@@ -69,6 +69,7 @@ function draw() {
   // update and show circuit
   circuit.update();
   results.update();
+  updateLive();
   circuit.showCircuit();
   results.drawPanel();
   sidebar.draw();
@@ -110,13 +111,14 @@ function drawStatus() {
 function updateCursor() {
   let hand;
   if (activePopup) hand = activePopup.overClickable && activePopup.overClickable(mouseX, mouseY);
-  else hand = sidebar.overClickable(mouseX, mouseY) || results.overClickable(mouseX, mouseY);
+  else hand = sidebar.overClickable(mouseX, mouseY) || results.overClickable(mouseX, mouseY) || liveTarget() !== null;
   cursor(hand ? HAND : ARROW);
 }
 
 // simulate button or S: anything half done (a wire being drawn, a part being placed) is finished first
 function requestSimulation() {
   if (activePopup) return;
+  stopLive();
   circuit.finishEditing();
   startSimulation();
 }
@@ -277,6 +279,7 @@ function mouseWheel(event) {
   if (activePopup) return;
   if (results.handleWheel(mouseX, mouseY, event.delta)) return false;
   if (sidebar.contains(mouseX, mouseY)) return false;
+  if (liveScroll(liveTarget(), event.delta)) return false;
   zoomAt(mouseX, mouseY, event.delta > 0 ? 1 / 1.1 : 1.1);
   return false;
 }
@@ -330,6 +333,10 @@ function keyPressed() {
   }
   if (k === "s") {
     requestSimulation();
+    return false;
+  }
+  if (k === "l") {
+    toggleLive();
     return false;
   }
   if (k === "r") {

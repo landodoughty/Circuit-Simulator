@@ -143,6 +143,8 @@ class ResultItem {
   String[] extraLabels = {};//more values for the hover card (Parts.pde extras)
   float[][] extras = {};
   float[][] stats;//{min, max, avg, rms} for voltage and current
+  boolean touched = false;//ticked or unticked by hand: a live run doesn't tick it when it starts changing
+  int checked = 0;//points a live run already looked at for a change
   String cacheKey = "";
   double[] cacheV;
   double[] cacheI;
@@ -186,6 +188,7 @@ class Results {
   boolean tagsHidden = false;//"Results on parts" toggle: the voltage/current tags on the circuit
   boolean collapsed = false;//panel folded down to its header
   String kind = null;//null, "dc" or "transient"
+  LiveRun live;//the live run these results follow (Live.pde), while it runs
   ArrayList<ResultItem> items = new ArrayList<ResultItem>();
   //voltages measured between two nodes (M, or "+ Measure" in the header), and their rows
   ArrayList<ProbeSpec> probeSpecs = new ArrayList<ProbeSpec>();
@@ -212,6 +215,7 @@ class Results {
 
   void clear() {
     kind = null;
+    live = null;
     items.clear();
     probes.clear();
     nets.clear();
@@ -315,18 +319,7 @@ class Results {
           else for (int k = 0; k < N; k++) net.v[k] = (float) sim.resultList.get(k)[j - 1];
         }
         for (float x : net.v) maxAbs = max(maxAbs, abs(x));
-        //the tag goes on the top-left terminal of a part in the net
-        for (CircuitNode node : simNets.get(j)) {
-          Component owner = null;
-          for (Component comp : circ.components) {
-            if (!comp.beingPlaced && comp.hasPin(node)) owner = comp;
-          }
-          if (owner == null) continue;
-          if (net.at == null || node.y < net.at.y || (node.y == net.at.y && node.x < net.at.x)) {
-            net.at = node;
-            net.part = owner;
-          }
-        }
+        placeNetTag(net, simNets.get(j), circ);
         nets.add(net);
       }
     }
@@ -354,6 +347,135 @@ class Results {
     buildProbes();
   }
 
+  //the tag goes on the top-left terminal of a part in the net
+  void placeNetTag(ResultNet net, ArrayList<CircuitNode> nodes, Circuit circ) {
+    for (CircuitNode node : nodes) {
+      Component owner = null;
+      for (Component comp : circ.components) {
+        if (!comp.beingPlaced && comp.hasPin(node)) owner = comp;
+      }
+      if (owner == null) continue;
+      if (net.at == null || node.y < net.at.y || (node.y == net.at.y && node.x < net.at.x)) {
+        net.at = node;
+        net.part = owner;
+      }
+    }
+  }
+
+  //----- live runs (Live.pde): the results grow every frame -----
+
+  //results that follow a live run. keep: tick the same parts as before (the circuit was rebuilt)
+  void buildLive(LiveRun lv, boolean keep) {
+    ArrayList<Component> was = new ArrayList<Component>();
+    ArrayList<Component> touched = new ArrayList<Component>();
+    if (keep) {
+      for (ResultItem it : items) {
+        if (it.selected) was.add(it.comp);
+        if (it.touched) touched.add(it.comp);
+      }
+    }
+    clear();
+    kind = "transient";
+    live = lv;
+    HashMap<String, Integer> counts = new HashMap<String, Integer>();
+    for (Component comp : c.components) {
+      if (comp.beingPlaced || !lv.tracks.containsKey(comp)) continue;
+      PartDef def = partDef(comp.type);
+      if (def.prefix == null) continue;
+      int n = counts.containsKey(def.prefix) ? counts.get(def.prefix) + 1 : 1;
+      counts.put(def.prefix, n);
+      ResultItem it = new ResultItem();
+      it.comp = comp;
+      it.name = def.prefix + n;
+      comp.designator = it.name;
+      it.isSource = def.delivers;
+      it.extraLabels = def.extraLabels;
+      it.touched = touched.contains(comp);
+      items.add(it);
+    }
+    simNets = lv.nets;
+    for (int j = 0; j < lv.nets.size(); j++) {
+      ResultNet net = new ResultNet();
+      net.index = j;
+      net.name = str((char) ('A' + j));
+      placeNetTag(net, lv.nets.get(j), c);
+      nets.add(net);
+    }
+    copyLive();
+    for (ResultItem it : items) if (was.contains(it.comp)) select(it, true);
+    buildProbes();
+    refreshLive();
+  }
+
+  //the live run's values so far, into the arrays the panel draws from
+  void copyLive() {
+    LiveRun lv = live;
+    times = lv.times.doubles();
+    for (ResultItem it : items) {
+      LiveTrack tr = lv.tracks.get(it.comp);
+      it.v = tr.v.floats();
+      it.i = tr.i.floats();
+      it.p = tr.p.floats();
+      it.extras = new float[tr.extras.length][];
+      for (int e = 0; e < tr.extras.length; e++) it.extras[e] = tr.extras[e].floats();
+    }
+    for (ResultNet net : nets) net.v = lv.netV.get(net.index).floats();
+    for (ResultItem p : probes) {
+      float[] a = netNamed(p.spec.a).v, b = netNamed(p.spec.b).v;
+      int n = min(a.length, b.length);
+      p.v = new float[n];
+      p.p = new float[n];
+      for (int k = 0; k < n; k++) p.v[k] = a[k] - b[k];
+    }
+    for (ResultItem it : rows()) {
+      it.stats = null;
+      it.cacheKey = "";
+    }
+  }
+
+  //new points came in: follow the end (unless paused), and tick every part as it starts changing
+  void refreshLive() {
+    LiveRun lv = live;
+    if (lv == null || lv.times.size == 0) return;
+    copyLive();
+    endT = times[times.length - 1];
+    if (!lv.paused) {
+      double span = LIVE_VIEW_SECONDS * lv.speed();
+      double t0 = Math.max(times[0], endT - span);
+      view0 = t0;
+      view1 = t0 + span;
+      t = endT;
+    } else if (t > endT || t < times[0]) {
+      t = endT;
+    }
+    maxAbsV = lv.maxAbs > 0 ? (float) lv.maxAbs : 1;
+    for (ResultItem it : items) {
+      if (it.selected || it.touched) continue;
+      //trimming drops points from the front, so look again from the start if needed
+      if (it.checked > it.v.length) it.checked = 0;
+      if (startsChanging(it.v, it.checked) || startsChanging(it.i, it.checked)) select(it, true);
+      it.checked = it.v.length;
+    }
+  }
+
+  //true if any value from index from on differs from the first
+  boolean startsChanging(float[] vals, int from) {
+    if (vals.length == 0) return false;
+    float ref = vals[0];
+    for (int k = max(1, from); k < vals.length; k++) {
+      if (Math.abs(vals[k] - ref) > 1e-5 * Math.max(Math.abs(ref), Math.abs(vals[k])) + 1e-12) return true;
+    }
+    return false;
+  }
+
+  //the live run stopped: what it recorded stays, as a time-based result
+  void endLive() {
+    if (live == null) return;
+    live = null;
+    for (ResultItem it : rows()) it.cacheKey = "";
+    if (times != null && times.length > 0) setView(view0, view1);
+  }
+
   //----- measured voltages between two nodes -----
 
   ResultNet netNamed(String name) {
@@ -372,6 +494,7 @@ class Results {
       float[] a = netNamed(sp.a).v, b = netNamed(sp.b).v;
       ResultItem p = new ResultItem();
       p.spec = sp;
+      p.touched = true;
       p.name = sp.a + "-" + sp.b;
       p.v = new float[a.length];
       for (int k = 0; k < a.length; k++) p.v[k] = a[k] - b[k];
@@ -384,6 +507,7 @@ class Results {
 
   //tick (on) or untick every row of the list
   void selectAll(boolean on) {
+    for (ResultItem it : rows()) it.touched = true;
     for (ResultItem it : rows()) if (it.selected != on) select(it, on);
     if (!on) focusItem = null;
   }
@@ -579,7 +703,7 @@ class Results {
     float dtMs = now - lastMillis;
     lastMillis = now;
 
-    if (!isTransient() || !playing) return;
+    if (!isTransient() || !playing || live != null) return;
     double span = view1 - view0;
     double nt = t + span / PLAY_SECONDS * (min(dtMs, 100) / 1000.0);
     double stop = Math.min(view1, endT);
@@ -603,6 +727,10 @@ class Results {
   }
 
   void togglePlay() {
+    if (live != null) {
+      live.togglePause();
+      return;
+    }
     if (!isTransient()) return;
     if (!playing && t >= Math.min(view1, endT)) t = view0;
     playing = !playing;
@@ -852,13 +980,16 @@ class Results {
     fill(20);
     textSize(14);
     textAlign(LEFT, CENTER);
-    String title = isTransient() ? "Results - time based" : "Results - DC";
+    String title = live != null ? "Results - live" : isTransient() ? "Results - time based" : "Results - DC";
     text(title, 12, top + RESULTS_HEADER_H / 2 - 1);
     float titleW = textWidth(title);
     textSize(12);
     fill(90);
     String info;
-    if (isTransient()) {
+    if (live != null) {
+      info = "t = " + eng(t, "s", 4) + "    " + engShort(live.speed(), "s") + " per second" + (live.slow ? " (running slower)" : "") +
+        (live.paused ? "    paused" : "");
+    } else if (isTransient()) {
       info = "t = " + eng(t, "s", 4) + "    0 to " + eng(endT, "s") + ", " + times.length + " points    " +
         "click the plot to move the time, scroll it to zoom";
     } else {
@@ -871,7 +1002,13 @@ class Results {
     xr -= headerButton("X", xr, by, "close") + 6;
     xr -= headerButton(collapsed ? "Show" : "Hide", xr, by, "collapse") + 6;
     if (!collapsed) xr -= headerButton("+ Measure", xr, by, "measure") + 6;
-    if (isTransient() && !collapsed) {
+    if (live != null) {
+      xr -= headerButton("Stop", xr, by, "stop") + 6;
+      xr -= headerButton(live.paused ? "Run" : "Pause", xr, by, "play") + 6;
+      xr -= headerButton("Faster", xr, by, "faster") + 6;
+      xr -= headerButton("Slower", xr, by, "slower") + 6;
+      if (live.paused && isZoomed()) xr -= headerButton("Fit", xr, by, "fit") + 6;
+    } else if (isTransient() && !collapsed) {
       if (isZoomed()) xr -= headerButton("Fit", xr, by, "fit") + 6;
       xr -= headerButton(playing ? "Pause" : "Play", xr, by, "play") + 6;
     }
@@ -1400,6 +1537,7 @@ class Results {
     for (Hit hit : hits) {
       if (mx >= hit.x && mx <= hit.x + hit.w && my >= hit.y && my <= hit.y + hit.h) {
         if (hit.action.equals("scope")) {
+          if (live != null && !live.paused) live.togglePause();
           scopeDrag = true;
           playing = false;
           setCursor(xToTime(mx, scopeRect()));
@@ -1410,7 +1548,12 @@ class Results {
         } else if (hit.action.equals("measure")) {
           openMeasure();
         } else if (hit.action.equals("row")) {
+          hit.item.touched = true;
           select(hit.item, !hit.item.selected);
+        } else if (hit.action.equals("stop")) {
+          stopLive();
+        } else if (hit.action.equals("faster") || hit.action.equals("slower")) {
+          if (live != null) live.faster(hit.action.equals("faster") ? 1 : -1);
         } else if (hit.action.equals("close")) {
           hidden = true;
         } else if (hit.action.equals("collapse")) {
@@ -1447,6 +1590,7 @@ class Results {
     if (isTransient() && !collapsed) {
       float[] s = scopeRect();
       if (mx >= s[0] && mx <= s[0] + s[1]) {
+        if (live != null && !live.paused) live.togglePause();//zooming looks back in time
         double tm = xToTime(mx, s);
         double f = count > 0 ? 1.25 : 0.8;
         setView(tm - (tm - view0) * f, tm + (view1 - tm) * f);
@@ -1464,6 +1608,17 @@ class Results {
       return true;
     }
     if (!active() || !isTransient()) return false;
+    if (live != null) {
+      if (k == '[' || k == ']') {
+        live.faster(k == ']' ? 1 : -1);
+        return true;
+      }
+      //looking around in time pauses the run first
+      char lk = Character.toLowerCase(k);
+      boolean looks = (k == CODED && (code == LEFT || code == RIGHT || code == UP || code == DOWN || code == 36 || code == 35)) ||
+        lk == 't' || lk == 'v' || lk == 'c' || lk == 'f';
+      if (looks && !live.paused) live.togglePause();
+    }
     double span = view1 - view0;
     if (k == ' ') {
       togglePlay();

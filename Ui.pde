@@ -158,7 +158,7 @@ class Sidebar {
 
   //where everything goes (worked out again every frame from the window size)
   float[][] partRects = new float[PART_TYPES.length][];
-  float[] simRect, zoomOut, zoomIn, zoomReset, resetRect;
+  float[] simRect, liveRect, zoomOut, zoomIn, zoomReset, resetRect;
   float[][] toggleRects = new float[toggleNames.length][];
   float addLabelY, simNoteY, showLabelY, zoomY, controlsY;
 
@@ -189,7 +189,8 @@ class Sidebar {
       partRects[i] = new float[] {10 + (i % cols) * (tw + gap), y + (i / cols) * (th + gap), tw, th};
     }
     y += ceil(PART_TYPES.length / (float) cols) * (th + gap) + 4;
-    simRect = new float[] {10, y, W - 20, 36};
+    simRect = new float[] {10, y, W - 90, 36};
+    liveRect = new float[] {W - 74, y, 64, 36};
     y += 36;
     simNoteY = y + 12;
     y += 34;
@@ -248,7 +249,10 @@ class Sidebar {
     ArrayList<String> l = new ArrayList<String>();
     l.add("CONTROLS");
     l.add("");
-    if (results.active() && results.isTransient()) {
+    if (live != null) {
+      String[] r = {"Click switch", "flip it", "Scroll pot", "turn it", "Space", "pause / run", "[  ]", "slower / faster", "L", "stop"};
+      for (String s : r) l.add(s);
+    } else if (results.active() && results.isTransient()) {
       String[] r = {"Space", "play / pause", "Arrows", "step the time", "Home  End", "start / end", "T", "go to a time",
         "V / C", "find a voltage / current", "F", "fit the plots"};
       for (String s : r) l.add(s);
@@ -293,10 +297,26 @@ class Sidebar {
     textAlign(LEFT, CENTER);
     text("Simulate", simRect[0] + 32, simRect[1] + 17);
     keyBadge("S", simRect[0] + simRect[2] - 10, simRect[1] + 18, true);
+    //live: runs the circuit as you watch, or stops it
+    uiButton(liveRect, "", live != null ? "danger" : "secondary", false);
+    noStroke();
+    textSize(13);
+    textAlign(LEFT, CENTER);
+    if (live != null) {
+      fill(255);
+      rect(liveRect[0] + 11, liveRect[1] + 13, 10, 10, 1);
+      text("Stop", liveRect[0] + 27, liveRect[1] + 17);
+    } else {
+      fill(DANGER);
+      ellipse(liveRect[0] + 16, liveRect[1] + 18, 10, 10);
+      fill(30);
+      text("Live", liveRect[0] + 27, liveRect[1] + 17);
+    }
     fill(110);
     textSize(11);
     textAlign(LEFT, CENTER);
-    String note = results.active() ? (results.isTransient() ? "Showing time-based results" : "Showing DC results")
+    String note = live != null ? (live.paused ? "Live run paused - Space runs it" : "Running live - L stops it")
+      : results.active() ? (results.isTransient() ? "Showing time-based results" : "Showing DC results")
       : (sim != null ? "Circuit changed since the last run" : "Not simulated yet");
     text(note, 12, simNoteY);
 
@@ -463,6 +483,10 @@ class Sidebar {
       requestSimulation();
       return true;
     }
+    if (inRect(mx, my, liveRect)) {
+      toggleLive();
+      return true;
+    }
     for (int i = 0; i < toggleNames.length; i++) {
       if (toggleEnabled(i) && inRect(mx, my, toggleRects[i])) {
         toggle(i);
@@ -482,7 +506,7 @@ class Sidebar {
     layout();
     for (float[] r : partRects) if (inRect(mx, my, r)) return true;
     for (int i = 0; i < toggleNames.length; i++) if (toggleEnabled(i) && inRect(mx, my, toggleRects[i])) return true;
-    return inRect(mx, my, simRect) || inRect(mx, my, zoomOut) || inRect(mx, my, zoomIn) || inRect(mx, my, zoomReset) || inRect(mx, my, resetRect);
+    return inRect(mx, my, simRect) || inRect(mx, my, liveRect) || inRect(mx, my, zoomOut) || inRect(mx, my, zoomIn) || inRect(mx, my, zoomReset) || inRect(mx, my, resetRect);
   }
 }
 

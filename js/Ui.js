@@ -142,7 +142,8 @@ class Sidebar {
       L.parts.push({ type, index: i, x: 10 + col * (tw + gap), y: y + row * (th + gap), w: tw, h: th });
     });
     y += Math.ceil(COMPONENT_TYPES.length / cols) * (th + gap) + 4;
-    L.simulate = { x: 10, y, w: W - 20, h: 36 };
+    L.simulate = { x: 10, y, w: W - 90, h: 36 };
+    L.live = { x: W - 74, y, w: 64, h: 36 };
     y += 36;
     L.simNoteY = y + 12;
     y += 34;
@@ -196,7 +197,10 @@ class Sidebar {
       };
     }
     const lines = [];
-    if (results.active && results.transient) {
+    if (live) {
+      lines.push(["Click switch", "flip it"], ["Scroll pot", "turn it"], ["Space", "pause / run"], ["[  ]", "slower / faster"],
+        ["L", "stop"]);
+    } else if (results.active && results.transient) {
       lines.push(["Space", "play / pause"], ["← →  ↑ ↓", "step the time"], ["Home  End", "start / end"],
         ["T", "go to a time"], ["V / C", "find a voltage / current"], ["F", "fit the plots"]);
     }
@@ -245,10 +249,27 @@ class Sidebar {
     text("Simulate", L.simulate.x + 32, L.simulate.y + 18);
     textStyle(NORMAL);
     keyBadge("S", L.simulate.x + L.simulate.w - 10, L.simulate.y + 18, true);
+    // live: runs the circuit as you watch, or stops it
+    uiButton(L.live, "", live ? "danger" : "secondary");
+    noStroke();
+    textSize(13);
+    textAlign(LEFT, CENTER);
+    if (live) {
+      fill(255);
+      rect(L.live.x + 11, L.live.y + 13, 10, 10, 1);
+      text("Stop", L.live.x + 27, L.live.y + 18);
+    } else {
+      fill(DANGER);
+      circle(L.live.x + 16, L.live.y + 18, 10);
+      fill(30);
+      text("Live", L.live.x + 27, L.live.y + 18);
+    }
     fill(110);
     textSize(11);
     textAlign(LEFT, CENTER);
-    const note = results.active
+    const note = live
+      ? live.paused ? "Live run paused · Space runs it" : "Running live · L stops it"
+      : results.active
       ? results.transient ? "Showing time-based results" : "Showing DC results"
       : sim ? "Circuit changed since the last run" : "Not simulated yet";
     text(note, 12, L.simNoteY);
@@ -414,6 +435,10 @@ class Sidebar {
     }
     if (inRect(mx, my, L.simulate)) {
       requestSimulation();
+      return true;
+    }
+    if (inRect(mx, my, L.live)) {
+      toggleLive();
       return true;
     }
     for (const t of L.toggles) {

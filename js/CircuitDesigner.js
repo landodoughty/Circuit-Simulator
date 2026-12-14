@@ -165,6 +165,7 @@ class Circuit {
     this.moveState = null;
     this.segDrag = null;
     sim = null;
+    live = null;
     results.clear();
     resetView();
   }
@@ -198,6 +199,7 @@ class Circuit {
     // pick up the component or wire under the mouse (clicking a node still starts a wire)
     if (mouseButton === LEFT && this.isIdle() && !this.nodeAtMouse()) {
       const comp = this.componentAtMouse();
+      if (liveClick(comp)) return; // flips a switch while running live
       if (comp) {
         this.pickUp(comp);
         return;
@@ -575,6 +577,11 @@ class Circuit {
 
   // the circuit changed, so old simulation results no longer apply
   invalidateResults() {
+    // a live run carries on with the changed circuit
+    if (live) {
+      live.dirty = true;
+      return;
+    }
     for (const comp of this.components) {
       comp.simulated = false;
       comp.simulatedTransient = false;
