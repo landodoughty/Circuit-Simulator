@@ -235,6 +235,12 @@ class Results {
     }
   }
 
+  // tick (on) or untick every row of the list
+  selectAll(on) {
+    for (const it of this.rows) if (it.selected !== on) this.select(it, on);
+    if (!on) this.focusItem = null;
+  }
+
   // parts, then measured voltages: the rows of the list
   get rows() {
     return this.items.concat(this.probes);
@@ -842,11 +848,28 @@ class Results {
     const colV = lw - 100;
     const colI = lw - 14;
     let y = top + 16;
+    // tick box for all of them: shows every row on the plots, or hides them all if they all are
+    const all = this.rows;
+    const ticked = all.filter((it) => it.selected).length;
+    const boxOver = this.lmx() >= 6 && this.lmx() <= 30 && mouseY >= y - 9 && mouseY <= y + 9;
+    strokeWeight(1.5);
+    stroke(ticked ? HIGHLIGHT : boxOver ? 90 : 150);
+    if (ticked) fill(HIGHLIGHT);
+    else noFill();
+    rect(12, y - 6, 12, 12, 3);
+    stroke(255);
+    if (ticked === all.length && ticked > 0) {
+      line(15, y, 17.5, y + 3);
+      line(17.5, y + 3, 21.5, y - 3);
+    } else if (ticked > 0) {
+      line(15, y, 21, y); // some
+    }
+    this.hits.push({ x: 6, y: y - 9, w: 24, h: 18, action: () => this.selectAll(ticked < all.length) });
     noStroke();
     fill(110);
     textSize(12);
     textAlign(LEFT, CENTER);
-    text("In scope · part", 12, y);
+    text("In scope · part", 32, y);
     textAlign(RIGHT, CENTER);
     text("Voltage", colV, y);
     text("Current", colI, y);
@@ -855,7 +878,6 @@ class Results {
     y += 22;
 
     const maxRows = Math.max(1, Math.floor((height - y + 8) / RESULTS_ROW_H));
-    const all = this.rows;
     this.listScroll = Math.max(0, Math.min(this.listScroll, all.length - maxRows));
     const hoverComp = this.contains(mouseX, mouseY) ? null : this.itemUnderMouse();
     for (const it of all.slice(this.listScroll, this.listScroll + maxRows)) {

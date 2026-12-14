@@ -382,6 +382,12 @@ class Results {
     }
   }
 
+  //tick (on) or untick every row of the list
+  void selectAll(boolean on) {
+    for (ResultItem it : rows()) if (it.selected != on) select(it, on);
+    if (!on) focusItem = null;
+  }
+
   //parts, then measured voltages: the rows of the list
   ArrayList<ResultItem> rows() {
     ArrayList<ResultItem> r = new ArrayList<ResultItem>(items);
@@ -1011,11 +1017,29 @@ class Results {
     float colV = lw - 100;
     float colI = lw - 14;
     float y = top + 16;
+    //tick box for all of them: shows every row on the plots, or hides them all if they all are
+    ArrayList<ResultItem> all = rows();
+    int ticked = 0;
+    for (ResultItem it : all) if (it.selected) ticked++;
+    boolean boxOver = lmx() >= 6 && lmx() <= 30 && mouseY >= y - 9 && mouseY <= y + 9;
+    strokeWeight(1.5);
+    stroke(ticked > 0 ? highlightColor : (boxOver ? color(90) : color(150)));
+    if (ticked > 0) fill(highlightColor);
+    else noFill();
+    rect(12, y - 6, 12, 12, 3);
+    stroke(255);
+    if (ticked == all.size() && ticked > 0) {
+      line(15, y, 17.5, y + 3);
+      line(17.5, y + 3, 21.5, y - 3);
+    } else if (ticked > 0) {
+      line(15, y, 21, y);//some
+    }
+    hits.add(new Hit(6, y - 9, 24, 18, ticked < all.size() ? "showAll" : "hideAll", null));
     noStroke();
     fill(110);
     textSize(12);
     textAlign(LEFT, CENTER);
-    text("In scope - part", 12, y);
+    text("In scope - part", 32, y);
     textAlign(RIGHT, CENTER);
     text("Voltage", colV, y);
     text("Current", colI, y);
@@ -1024,7 +1048,6 @@ class Results {
     y += 22;
 
     int maxRows = max(1, floor((height - y + 8) / RESULTS_ROW_H));
-    ArrayList<ResultItem> all = rows();
     listScroll = max(0, min(listScroll, all.size() - maxRows));
     ResultItem hoverPart = contains(mouseX, mouseY) ? null : itemUnderMouse();
     for (int r = listScroll; r < min(all.size(), listScroll + maxRows); r++) {
@@ -1382,6 +1405,8 @@ class Results {
           setCursor(xToTime(mx, scopeRect()));
         } else if (hit.action.equals("removeProbe")) {
           removeProbe(hit.item);
+        } else if (hit.action.equals("showAll") || hit.action.equals("hideAll")) {
+          selectAll(hit.action.equals("showAll"));
         } else if (hit.action.equals("measure")) {
           openMeasure();
         } else if (hit.action.equals("row")) {
