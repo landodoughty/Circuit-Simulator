@@ -518,6 +518,87 @@ const PARTS = {
     },
   },
 
+  BJT: {
+    name: "Transistor (BJT)", short: "BJT", noun: "transistor", sub: "NPN or PNP bipolar transistor", prefix: "Q", unit: "",
+    pins: [[20, -50], [-50, 0], [20, 50]], // collector, base, emitter
+    box: [40, 45],
+    labelAt: [82, 0],
+    tagGap: 70,
+    readout: { v: [0, 2], i: 0, iTo: 2, extras: [{ label: "Base-emitter voltage", v: [1, 2] }, { label: "Base current", i: 1 }] },
+    note: "collector minus emitter; current in at the collector",
+    defaults: { kind: "NPN", beta: 100 },
+    fields(c) {
+      const p = c ? c.params : this.defaults;
+      return [
+        { key: "kind", kind: "choice", label: "Kind", options: BJT_KINDS, choice: Math.max(0, BJT_KINDS.indexOf(p.kind)) },
+        { key: "beta", label: "Current gain (beta)", unit: "", value: siText(p.beta), check: positive, example: "Collector current per base current, e.g. 100" },
+      ];
+    },
+    apply(c, vals) {
+      c.params.kind = BJT_KINDS[vals.kind];
+      c.params.beta = vals.beta;
+    },
+    label: (c) => `${c.params.kind} β${siText(c.params.beta)}`,
+    longLabel: () => false,
+    valueText: (c) => `${c.params.kind}, beta ${siText(c.params.beta)}`,
+    element: (c, nets) => new BjtElement(c, nets, { pnp: c.params.kind === "PNP", beta: c.params.beta }),
+    draw(c) {
+      circle(5, 0, 66);
+      line(-50, 0, -10, 0);
+      line(-10, -22, -10, 22);
+      line(-10, -10, 20, -28);
+      line(20, -28, 20, -50);
+      line(-10, 10, 20, 28);
+      line(20, 28, 20, 50);
+      // arrow on the emitter: out for NPN, in for PNP
+      if (c.params.kind === "PNP") arrowHead(20, 28, -4, 13.6);
+      else arrowHead(-10, 10, 17, 26.2);
+    },
+  },
+
+  MOSFET: {
+    name: "Transistor (MOSFET)", short: "MOSFET", noun: "MOSFET", sub: "N or P channel field effect transistor", prefix: "Q", unit: "",
+    pins: [[20, -50], [-50, 0], [20, 50]], // drain, gate, source
+    box: [40, 45],
+    labelAt: [82, 0],
+    tagGap: 70,
+    readout: { v: [0, 2], i: 0, iTo: 2, extras: [{ label: "Gate-source voltage", v: [1, 2] }] },
+    note: "drain minus source; current in at the drain",
+    defaults: { kind: "N-channel", vth: 2, k: 0.2 },
+    fields(c) {
+      const p = c ? c.params : this.defaults;
+      return [
+        { key: "kind", kind: "choice", label: "Kind", options: MOS_KINDS, choice: Math.max(0, MOS_KINDS.indexOf(p.kind)) },
+        { key: "vth", label: "Threshold voltage (size)", unit: "V", value: siText(p.vth), check: positive, example: "Gate to source voltage where it starts to conduct" },
+        { key: "k", label: "Gain k", unit: "A/V²", value: siText(p.k), check: positive, example: "Fully on, it carries k/2 (Vgs - threshold)²" },
+      ];
+    },
+    apply(c, vals) {
+      c.params.kind = MOS_KINDS[vals.kind];
+      c.params.vth = vals.vth;
+      c.params.k = vals.k;
+    },
+    label: (c) => `${c.params.kind === "P-channel" ? "P" : "N"} ${formatValue(c.params.vth, 1)}V`,
+    valueText: (c) => `${c.params.kind}, ${eng(c.params.vth, "V")}, k ${siText(c.params.k)}`,
+    element: (c, nets) => new MosfetElement(c, nets, { pChannel: c.params.kind === "P-channel", vth: c.params.vth, k: c.params.k }),
+    draw(c) {
+      line(-50, 0, -16, 0);
+      line(-16, -20, -16, 20); // gate
+      line(-8, -24, -8, -12); // channel, in three pieces (enhancement)
+      line(-8, -6, -8, 6);
+      line(-8, 12, -8, 24);
+      line(-8, -18, 20, -18);
+      line(20, -18, 20, -50);
+      line(-8, 18, 20, 18);
+      line(20, 18, 20, 50);
+      line(-8, 0, 20, 0); // body, tied to the source
+      line(20, 0, 20, 18);
+      // arrow on the body: in for N, out for P
+      if (c.params.kind === "P-channel") arrowHead(-4, 0, 14, 0);
+      else arrowHead(14, 0, -6, 0);
+    },
+  },
+
   OpAmp: {
     name: "Op-amp", short: "Op-amp", noun: "op-amp", sub: "Amplifier with - and + inputs", prefix: "U", unit: "V",
     pins: [[-50, -20], [-50, 20], [50, 0]], // - input, + input, output
@@ -561,13 +642,25 @@ const PARTS = {
   },
 };
 
+const BJT_KINDS = ["NPN", "PNP"];
+const MOS_KINDS = ["N-channel", "P-channel"];
+
+// filled arrow head at (x2, y2), pointing away from (x1, y1)
+function arrowHead(x1, y1, x2, y2) {
+  const a = Math.atan2(y2 - y1, x2 - x1);
+  push();
+  fill(0);
+  triangle(x2, y2, x2 - 9 * Math.cos(a - 0.4), y2 - 9 * Math.sin(a - 0.4), x2 - 9 * Math.cos(a + 0.4), y2 - 9 * Math.sin(a + 0.4));
+  pop();
+}
+
 // "±15V", or "0V to 5V" for supplies that aren't balanced
 function supplyText(p) {
   return p.high === -p.low ? `±${formatValue(p.high, 1)}V` : `${formatValue(p.low, 1)}V to ${formatValue(p.high, 1)}V`;
 }
 
 // the parts that get an add button, in order (keys 1 to 9 for the first nine)
-const COMPONENT_TYPES = ["Source", "Resistor", "Capacitor", "Inductor", "Ground", "CurrentSource", "Switch", "Potentiometer", "Diode", "LED", "OpAmp", "Transformer"];
+const COMPONENT_TYPES = ["Source", "Resistor", "Capacitor", "Inductor", "Ground", "CurrentSource", "Switch", "Potentiometer", "Diode", "LED", "OpAmp", "Transformer", "BJT", "MOSFET"];
 
 // units of the parts' values (for labels and dialogs)
 const UNITS = {};

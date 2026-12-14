@@ -602,6 +602,170 @@ class DiodeElement extends Element {
 }
 
 //----------------------------------------------------------------------------------------------------
+// bipolar transistor (Ebers-Moll): pins 0 = collector, 1 = base, 2 = emitter. pnp turns every voltage
+// and current around. With vbe, vbc the base-emitter and base-collector junction voltages:
+//   iF = Is (e^(vbe/Vt) - 1),  iR = Is (e^(vbc/Vt) - 1)
+//   into the collector: iF - iR (1 + 1/betaR),  into the base: iF/betaF + iR/betaR
+// so in the active region the collector carries beta times the base current.
+
+const BJT_IS = 1e-14; // gives about 0.65 V base-emitter at 1 mA
+const BJT_BETA_R = 1;
+
+class BjtElement extends Element {
+  constructor(comp, nets, { pnp, beta }) {
+    super(comp, nets);
+    this.p = pnp ? -1 : 1;
+    this.betaF = beta;
+    this.vCrit = criticalVoltage(BJT_IS, VT);
+    this.reset();
+  }
+
+  get nonlinear() {
+    return true;
+  }
+
+  reset() {
+    this.vbe = 0; // junction voltages the last guess used
+    this.vbc = 0;
+    this.limited = false;
+  }
+
+  // currents into the collector, base and emitter, and how each changes with each pin's voltage,
+  // at junction voltages vbe, vbc (pin voltages: emitter at 0)
+  model(vbe, vbc) {
+    const p = this.p;
+    const ef = safeExp(vbe / VT);
+    const er = safeExp(vbc / VT);
+    const iF = BJT_IS * (ef - 1) + GMIN * vbe;
+    const iR = BJT_IS * (er - 1) + GMIN * vbc;
+    const gf = (BJT_IS / VT) * ef + GMIN;
+    const gr = (BJT_IS / VT) * er + GMIN;
+    const kr = 1 + 1 / BJT_BETA_R;
+    const ic = iF - iR * kr;
+    const ib = iF / this.betaF + iR / BJT_BETA_R;
+    // columns: collector, base, emitter (vbe = vb - ve, vbc = vb - vc)
+    const gc = [gr * kr, gf - gr * kr, -gf];
+    const gb = [-gr / BJT_BETA_R, gf / this.betaF + gr / BJT_BETA_R, -gf / this.betaF];
+    const ge = gc.map((g, k) => -g - gb[k]);
+    return { I: [p * ic, p * ib, -p * (ic + ib)], G: [gc, gb, ge] };
+  }
+
+  stamp(s, step) {
+    const p = this.p;
+    const x = step.guess;
+    const vbe = limitJunction(p * (this.pinVoltage(x, 1) - this.pinVoltage(x, 2)), this.vbe, VT, this.vCrit);
+    const vbc = limitJunction(p * (this.pinVoltage(x, 1) - this.pinVoltage(x, 0)), this.vbc, VT, this.vCrit);
+    this.limited = Math.abs(vbe - p * (this.pinVoltage(x, 1) - this.pinVoltage(x, 2))) > 1e-12 ||
+      Math.abs(vbc - p * (this.pinVoltage(x, 1) - this.pinVoltage(x, 0))) > 1e-12;
+    this.vbe = vbe;
+    this.vbc = vbc;
+    const { I, G } = this.model(vbe, vbc);
+    // pin voltages that give those junction voltages (only differences matter)
+    s.linearized(this.rows, I, G, [p * (vbe - vbc), p * vbe, 0]);
+  }
+
+  pinCurrents(x) {
+    const p = this.p;
+    const vb = this.pinVoltage(x, 1);
+    return this.model(p * (vb - this.pinVoltage(x, 2)), p * (vb - this.pinVoltage(x, 0))).I;
+  }
+}
+
+//----------------------------------------------------------------------------------------------------
+// MOSFET (square law): pins 0 = drain, 1 = gate, 2 = source. No current flows into the gate.
+// With vov = vgs - vth (how far the gate is past the threshold), the drain current is
+//   off (vov <= 0): 0;  vds < vov: k (vov vds - vds^2/2)(1 + lambda vds);  else: k/2 vov^2 (1 + lambda vds)
+// It works either way round: when the drain is below the source they swap. p-channel turns every
+// voltage and current around (its threshold is given as a size, like the n-channel's).
+
+const MOS_LAMBDA = 0.01;
+
+class MosfetElement extends Element {
+  constructor(comp, nets, { pChannel, vth, k }) {
+    super(comp, nets);
+    this.p = pChannel ? -1 : 1;
+    this.vth = vth;
+    this.k = k;
+    this.reset();
+  }
+
+  get nonlinear() {
+    return true;
+  }
+
+  // the gate takes no current
+  get pinGroups() {
+    return [[0, 2], [1]];
+  }
+
+  reset() {
+    this.vgs = 0; // gate voltage (from whichever of drain and source acts as the source) of the last guess
+    this.limited = false;
+  }
+
+  // drain current and its slopes for gate voltage vgs and drain voltage vds >= 0 (both from the source)
+  square(vgs, vds) {
+    const vov = vgs - this.vth;
+    const k = this.k;
+    const lam = MOS_LAMBDA;
+    if (vov <= 0) return { id: GMIN * vds, gm: 0, gds: GMIN };
+    if (vds < vov) {
+      const a = vov * vds - (vds * vds) / 2;
+      return {
+        id: k * a * (1 + lam * vds) + GMIN * vds,
+        gm: k * vds * (1 + lam * vds),
+        gds: k * (vov - vds) * (1 + lam * vds) + lam * k * a + GMIN,
+      };
+    }
+    return { id: (k / 2) * vov * vov * (1 + lam * vds) + GMIN * vds, gm: k * vov * (1 + lam * vds), gds: (lam * k / 2) * vov * vov + GMIN };
+  }
+
+  // currents into drain, gate, source and their slopes, for pin voltages v (gate voltage limited)
+  model(v, limit) {
+    const p = this.p;
+    // which of drain (0) and source (2) acts as the source: the lower one (higher, for p-channel)
+    const d = p * (v[0] - v[2]) >= 0 ? 0 : 2;
+    const sr = 2 - d;
+    let vgs = p * (v[1] - v[sr]);
+    if (limit) {
+      // the current grows with the square of the gate voltage, so big jumps in it overshoot: move at
+      // most 1 V per guess once past the threshold
+      const lim = this.vgs + Math.max(-1, Math.min(1, vgs - this.vgs));
+      if (vgs > this.vth - 0.5 && Math.abs(vgs - this.vgs) > 1) {
+        this.limited = true;
+        vgs = lim;
+      }
+      this.vgs = vgs;
+    }
+    const vds = p * (v[d] - v[sr]);
+    const { id, gm, gds } = this.square(vgs, vds);
+    const I = [0, 0, 0];
+    I[d] = p * id;
+    I[sr] = -p * id;
+    const G = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+    G[d][d] = gds;
+    G[d][1] = gm;
+    G[d][sr] = -gm - gds;
+    for (let c = 0; c < 3; c++) G[sr][c] = -G[d][c];
+    // pin voltages matching the (limited) gate voltage
+    const V = [...v];
+    V[1] = v[sr] + p * vgs;
+    return { I, G, V };
+  }
+
+  stamp(s, step) {
+    const x = step.guess;
+    this.limited = false;
+    const { I, G, V } = this.model([0, 1, 2].map((k) => this.pinVoltage(x, k)), true);
+    s.linearized(this.rows, I, G, V);
+  }
+
+  pinCurrents(x) {
+    return this.model([0, 1, 2].map((k) => this.pinVoltage(x, k)), false).I;
+  }
+}
+
+//----------------------------------------------------------------------------------------------------
 // op-amp: pins 0 = - input, 1 = + input, 2 = output. No current flows into the inputs. The output is
 // a voltage (from ground) that follows gain * (V+ - V-), leveling off smoothly at the supply rails:
 //   Vout = mid + half * tanh(gain * (V+ - V-) / half)    (mid, half: middle of and half the rails' span)

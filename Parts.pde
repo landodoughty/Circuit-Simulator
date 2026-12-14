@@ -43,7 +43,7 @@ class PartDef {
 }
 
 //the parts that get an add button, in order (keys 1 to 9 for the first nine)
-String[] PART_TYPES = {"Source", "Resistor", "Capacitor", "Inductor", "Ground", "CurrentSource", "Switch", "Potentiometer", "Diode", "LED", "OpAmp", "Transformer"};
+String[] PART_TYPES = {"Source", "Resistor", "Capacitor", "Inductor", "Ground", "CurrentSource", "Switch", "Potentiometer", "Diode", "LED", "OpAmp", "Transformer", "BJT", "MOSFET"};
 
 String[] SWITCH_MODES = {"Closed", "Open", "Closes", "Opens"};
 String[] SWITCH_MODE_NAMES = {"Closed", "Open", "Closes at...", "Opens at..."};
@@ -51,6 +51,8 @@ String[] SWITCH_MODE_NAMES = {"Closed", "Open", "Closes at...", "Opens at..."};
 //diodes: forward voltage at 10 mA and ideality factor of each kind (Elements.pde DiodeElement)
 String[] DIODE_KINDS = {"Standard", "Schottky", "Zener"};
 double[][] DIODE_MODELS = {{0.7, 1.8}, {0.3, 1.05}, {0.7, 1.8}};
+String[] BJT_KINDS = {"NPN", "PNP"};
+String[] MOS_KINDS = {"N-channel", "P-channel"};
 String[] LED_COLORS = {"Red", "Yellow", "Green", "Blue", "White"};
 double[] LED_VF = {1.8, 2.0, 2.1, 3.0, 3.0};
 int[][] LED_RGB = {{235, 40, 30}, {245, 200, 20}, {40, 200, 60}, {40, 110, 255}, {255, 250, 225}};
@@ -136,6 +138,27 @@ HashMap<String, PartDef> makeParts() {
   d.note = "primary, dot side minus the other; current in at the dot";
   d.reactive = true;
   m.put("Transformer", d);
+
+  int[][] transistorPins = {{20, -50}, {-50, 0}, {20, 50}};//collector/drain, base/gate, emitter/source
+  d = new PartDef("Transistor (BJT)", "BJT", "transistor", "NPN or PNP bipolar transistor", "Q", "", transistorPins, new int[] {40, 45});
+  d.labelAt = new int[] {82, 0};
+  d.tagGap = 70;
+  d.readV = new int[] {0, 2};
+  d.readITo = 2;
+  d.extraLabels = new String[] {"Base-emitter voltage", "Base current"};
+  d.extraPins = new int[][] {{1, 2}, {1}};
+  d.note = "collector minus emitter; current in at the collector";
+  m.put("BJT", d);
+
+  d = new PartDef("Transistor (MOSFET)", "MOSFET", "MOSFET", "N or P channel field effect transistor", "Q", "", transistorPins, new int[] {40, 45});
+  d.labelAt = new int[] {82, 0};
+  d.tagGap = 70;
+  d.readV = new int[] {0, 2};
+  d.readITo = 2;
+  d.extraLabels = new String[] {"Gate-source voltage"};
+  d.extraPins = new int[][] {{1, 2}};
+  d.note = "drain minus source; current in at the drain";
+  m.put("MOSFET", d);
   return m;
 }
 
@@ -165,6 +188,8 @@ Element makeElement(Component comp, int[] nets) {
   }
   if (t.equals("LED")) return new DiodeElement(comp, nets, LED_VF[indexOf(LED_COLORS, comp.ledColor)], 2, 0);
   if (t.equals("OpAmp")) return new OpAmpElement(comp, nets, comp.gain, comp.supplyHigh, comp.supplyLow);
+  if (t.equals("BJT")) return new BjtElement(comp, nets, comp.bjtKind.equals("PNP"), comp.beta);
+  if (t.equals("MOSFET")) return new MosfetElement(comp, nets, comp.mosKind.equals("P-channel"), comp.vth, comp.mosK);
   if (t.equals("Transformer")) return new TransformerElement(comp, nets, comp.value, comp.ratio, comp.coupling);
   return null;
 }
@@ -230,6 +255,19 @@ void openPartDialog(String type, Component comp) {
     openDialog(d);
     return;
   }
+  if (type.equals("BJT")) {
+    d.addChoice("kind", "Kind", BJT_KINDS, comp == null ? 0 : indexOf(BJT_KINDS, comp.bjtKind));
+    d.addNumber("beta", "Current gain (beta)", "", siText(comp == null ? 100 : comp.beta), "positive").example = "Collector current per base current, e.g. 100";
+    openDialog(d);
+    return;
+  }
+  if (type.equals("MOSFET")) {
+    d.addChoice("kind", "Kind", MOS_KINDS, comp == null ? 0 : indexOf(MOS_KINDS, comp.mosKind));
+    d.addNumber("vth", "Threshold voltage (size)", "V", siText(comp == null ? 2 : comp.vth), "positive").example = "Gate to source voltage where it starts to conduct";
+    d.addNumber("k", "Gain k", "A/V²", siText(comp == null ? 0.2 : comp.mosK), "positive").example = "Fully on, it carries k/2 (Vgs - threshold)²";
+    openDialog(d);
+    return;
+  }
   if (type.equals("Transformer")) {
     d.addNumber("value", "Primary inductance", "H", comp == null ? "" : siText(comp.value), "positive").example = "Examples: 10m, 100m, 1";
     d.addNumber("ratio", "Turns ratio (secondary per primary)", "", siText(comp == null ? 1 : comp.ratio), "positive").example = "2 doubles the voltage, 0.1 steps it down 10 times";
@@ -286,6 +324,13 @@ void applyPartValues(Component comp, Dialog d) {
     if (comp.diodeKind.equals("Zener")) comp.breakdown = d.value("breakdown");
   } else if (comp.type.equals("LED")) {
     comp.ledColor = LED_COLORS[d.field("color").pick];
+  } else if (comp.type.equals("BJT")) {
+    comp.bjtKind = BJT_KINDS[d.field("kind").pick];
+    comp.beta = d.value("beta");
+  } else if (comp.type.equals("MOSFET")) {
+    comp.mosKind = MOS_KINDS[d.field("kind").pick];
+    comp.vth = d.value("vth");
+    comp.mosK = d.value("k");
   } else if (comp.type.equals("Transformer")) {
     comp.value = d.value("value");
     comp.ratio = d.value("ratio");
@@ -321,6 +366,8 @@ String partLabel(Component c) {
   if (t.equals("LED")) return c.ledColor.toLowerCase();
   if (t.equals("OpAmp")) return supplyText(c);
   if (t.equals("Transformer")) return "1:" + siText(c.ratio) + " " + c.formatValue(c.value, 1) + "H";
+  if (t.equals("BJT")) return c.bjtKind + " β" + siText(c.beta);
+  if (t.equals("MOSFET")) return (c.mosKind.equals("P-channel") ? "P " : "N ") + c.formatValue(c.vth, 1) + "V";
   if (t.equals("Capacitor")) return c.formatValue(c.value, 1) + "f";
   return c.formatValue(c.value, 1) + unitOf(t);
 }
@@ -345,6 +392,8 @@ String partValueText(Component c) {
   if (t.equals("Potentiometer")) return eng(c.value, "Ω") + " at " + round(c.position * 100) + "%";
   if (t.equals("Diode")) return c.diodeKind.equals("Zener") ? "zener, " + eng(c.breakdown, "V") : c.diodeKind.toLowerCase();
   if (t.equals("OpAmp")) return supplyText(c) + ", gain " + siText(c.gain);
+  if (t.equals("BJT")) return c.bjtKind + ", beta " + siText(c.beta);
+  if (t.equals("MOSFET")) return c.mosKind + ", " + eng(c.vth, "V") + ", k " + siText(c.mosK);
   if (t.equals("Transformer")) return "1:" + siText(c.ratio) + ", " + eng(c.value, "H") + ", k " + siText(c.coupling);
   if (t.equals("LED")) return c.ledColor.toLowerCase() + ", about " + (float) LED_VF[indexOf(LED_COLORS, c.ledColor)] + " V";
   return eng(c.value, unitOf(t));
@@ -466,6 +515,32 @@ void drawSymbol(Component c) {
       line(x + 8, -26, x + 2, -25);
       line(x + 8, -26, x + 7, -20);
     }
+  } else if (t.equals("BJT")) {
+    circle(5, 0, 66);
+    line(-50, 0, -10, 0);
+    line(-10, -22, -10, 22);
+    line(-10, -10, 20, -28);
+    line(20, -28, 20, -50);
+    line(-10, 10, 20, 28);
+    line(20, 28, 20, 50);
+    //arrow on the emitter: out for NPN, in for PNP
+    if (c.bjtKind.equals("PNP")) arrowHead(20, 28, -4, 13.6);
+    else arrowHead(-10, 10, 17, 26.2);
+  } else if (t.equals("MOSFET")) {
+    line(-50, 0, -16, 0);
+    line(-16, -20, -16, 20);//gate
+    line(-8, -24, -8, -12);//channel, in three pieces (enhancement)
+    line(-8, -6, -8, 6);
+    line(-8, 12, -8, 24);
+    line(-8, -18, 20, -18);
+    line(20, -18, 20, -50);
+    line(-8, 18, 20, 18);
+    line(20, 18, 20, 50);
+    line(-8, 0, 20, 0);//body, tied to the source
+    line(20, 0, 20, 18);
+    //arrow on the body: in for N, out for P
+    if (c.mosKind.equals("P-channel")) arrowHead(-4, 0, 14, 0);
+    else arrowHead(14, 0, -6, 0);
   } else if (t.equals("Transformer")) {
     //leads, two coils facing each other, and the core between them
     line(-50, -30, -20, -30);
@@ -495,6 +570,15 @@ void drawSymbol(Component c) {
     line(-25, 20, -17, 20);
     line(-21, 16, -21, 24);
   }
+}
+
+//filled arrow head at (x2, y2), pointing away from (x1, y1)
+void arrowHead(float x1, float y1, float x2, float y2) {
+  float a = atan2(y2 - y1, x2 - x1);
+  pushStyle();
+  fill(0);
+  triangle(x2, y2, x2 - 9 * cos(a - 0.4), y2 - 9 * sin(a - 0.4), x2 - 9 * cos(a + 0.4), y2 - 9 * sin(a + 0.4));
+  popStyle();
 }
 
 //"±15V", or "0V to 5V" for supplies that aren't balanced

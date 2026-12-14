@@ -937,6 +937,11 @@ class Component {
   float gain = 1e5;
   float ratio = 1;//transformer: secondary turns per primary turn, and coupling (0 to 1)
   float coupling = 0.99;
+  String bjtKind = "NPN";//BJT: one of BJT_KINDS, and its current gain
+  float beta = 100;
+  String mosKind = "N-channel";//MOSFET: one of MOS_KINDS, threshold voltage (size) and gain k
+  float vth = 2;
+  float mosK = 0.2;
   ArrayList<float[]> extras;//more values for the hover card, over time (Parts.pde extras)
   ArrayList<Float> powers;//power absorbed (sources: delivered) over time
 

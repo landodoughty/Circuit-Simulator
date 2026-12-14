@@ -654,6 +654,172 @@ class DiodeElement extends Element {
 }
 
 //----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+//bipolar transistor (Ebers-Moll): pins 0 = collector, 1 = base, 2 = emitter. pnp turns every voltage
+//and current around. With vbe, vbc the base-emitter and base-collector junction voltages:
+//  iF = Is (e^(vbe/Vt) - 1),  iR = Is (e^(vbc/Vt) - 1)
+//  into the collector: iF - iR (1 + 1/betaR),  into the base: iF/betaF + iR/betaR
+//so in the active region the collector carries beta times the base current.
+
+final double BJT_IS = 1e-14;//gives about 0.65 V base-emitter at 1 mA
+final double BJT_BETA_R = 1;
+
+class BjtElement extends Element {
+  double p, betaF, vCrit;
+  double vbe, vbc;//junction voltages the last guess used
+
+  BjtElement(Component comp, int[] nets, boolean pnp, double beta) {
+    super(comp, nets);
+    p = pnp ? -1 : 1;
+    betaF = beta;
+    vCrit = criticalVoltage(BJT_IS, VT);
+    reset();
+  }
+
+  boolean nonlinear() {
+    return true;
+  }
+
+  void reset() {
+    vbe = 0;
+    vbc = 0;
+    limited = false;
+  }
+
+  //currents into the collector, base and emitter at junction voltages vbe, vbc
+  double[] currents(double vbe, double vbc) {
+    double iF = BJT_IS * (safeExp(vbe / VT) - 1) + GMIN * vbe;
+    double iR = BJT_IS * (safeExp(vbc / VT) - 1) + GMIN * vbc;
+    double ic = iF - iR * (1 + 1 / BJT_BETA_R);
+    double ib = iF / betaF + iR / BJT_BETA_R;
+    return new double[] {p * ic, p * ib, -p * (ic + ib)};
+  }
+
+  //how each pin's current changes with each pin's voltage (columns: collector, base, emitter)
+  double[][] slopes(double vbe, double vbc) {
+    double gf = BJT_IS / VT * safeExp(vbe / VT) + GMIN;
+    double gr = BJT_IS / VT * safeExp(vbc / VT) + GMIN;
+    double kr = 1 + 1 / BJT_BETA_R;
+    double[] gc = {gr * kr, gf - gr * kr, -gf};
+    double[] gb = {-gr / BJT_BETA_R, gf / betaF + gr / BJT_BETA_R, -gf / betaF};
+    double[] ge = new double[3];
+    for (int k = 0; k < 3; k++) ge[k] = -gc[k] - gb[k];
+    return new double[][] {gc, gb, ge};
+  }
+
+  void stamp(Stamper s, Step step) {
+    double[] x = step.guess;
+    double rawBe = p * (pinVoltage(x, 1) - pinVoltage(x, 2));
+    double rawBc = p * (pinVoltage(x, 1) - pinVoltage(x, 0));
+    double be = limitJunction(rawBe, vbe, VT, vCrit);
+    double bc = limitJunction(rawBc, vbc, VT, vCrit);
+    limited = Math.abs(be - rawBe) > 1e-12 || Math.abs(bc - rawBc) > 1e-12;
+    vbe = be;
+    vbc = bc;
+    //pin voltages that give those junction voltages (only differences matter)
+    s.linearized(rows, currents(be, bc), slopes(be, bc), new double[] {p * (be - bc), p * be, 0});
+  }
+
+  double[] pinCurrents(double[] x, Step step) {
+    double vb = pinVoltage(x, 1);
+    return currents(p * (vb - pinVoltage(x, 2)), p * (vb - pinVoltage(x, 0)));
+  }
+}
+
+//----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+//MOSFET (square law): pins 0 = drain, 1 = gate, 2 = source. No current flows into the gate.
+//With vov = vgs - vth (how far the gate is past the threshold), the drain current is
+//  off (vov <= 0): 0;  vds < vov: k (vov vds - vds^2/2)(1 + lambda vds);  else: k/2 vov^2 (1 + lambda vds)
+//It works either way round: when the drain is below the source they swap. p-channel turns every
+//voltage and current around (its threshold is given as a size, like the n-channel's).
+
+final double MOS_LAMBDA = 0.01;
+
+class MosfetElement extends Element {
+  double p, vth, k;
+  double vgs;//gate voltage (from whichever of drain and source acts as the source) of the last guess
+  //results of model()
+  double[] I = new double[3];
+  double[][] G = new double[3][3];
+  double[] V = new double[3];
+
+  MosfetElement(Component comp, int[] nets, boolean pChannel, double vth, double k) {
+    super(comp, nets);
+    p = pChannel ? -1 : 1;
+    this.vth = vth;
+    this.k = k;
+    reset();
+  }
+
+  boolean nonlinear() {
+    return true;
+  }
+
+  //the gate takes no current
+  int[][] pinGroups() {
+    return new int[][] {{0, 2}, {1}};
+  }
+
+  void reset() {
+    vgs = 0;
+    limited = false;
+  }
+
+  //drain current and its slopes {id, gm, gds} for gate voltage vg and drain voltage vds >= 0 (from the source)
+  double[] square(double vg, double vds) {
+    double vov = vg - vth;
+    double lam = MOS_LAMBDA;
+    if (vov <= 0) return new double[] {GMIN * vds, 0, GMIN};
+    if (vds < vov) {
+      double a = vov * vds - vds * vds / 2;
+      return new double[] {k * a * (1 + lam * vds) + GMIN * vds, k * vds * (1 + lam * vds), k * (vov - vds) * (1 + lam * vds) + lam * k * a + GMIN};
+    }
+    return new double[] {k / 2 * vov * vov * (1 + lam * vds) + GMIN * vds, k * vov * (1 + lam * vds), lam * k / 2 * vov * vov + GMIN};
+  }
+
+  //currents into drain, gate, source (I) and their slopes (G) for pin voltages v, and the pin voltages
+  //they are for (V, with the gate limited)
+  void model(double[] v, boolean limit) {
+    //which of drain (0) and source (2) acts as the source: the lower one (higher, for p-channel)
+    int d = p * (v[0] - v[2]) >= 0 ? 0 : 2;
+    int sr = 2 - d;
+    double vg = p * (v[1] - v[sr]);
+    if (limit) {
+      //the current grows with the square of the gate voltage, so big jumps in it overshoot: move at
+      //most 1 V per guess once past the threshold
+      if (vg > vth - 0.5 && Math.abs(vg - vgs) > 1) {
+        limited = true;
+        vg = vgs + Math.max(-1, Math.min(1, vg - vgs));
+      }
+      vgs = vg;
+    }
+    double vds = p * (v[d] - v[sr]);
+    double[] r = square(vg, vds);
+    I = new double[3];
+    I[d] = p * r[0];
+    I[sr] = -p * r[0];
+    G = new double[3][3];
+    G[d][d] = r[2];
+    G[d][1] = r[1];
+    G[d][sr] = -r[1] - r[2];
+    for (int c = 0; c < 3; c++) G[sr][c] = -G[d][c];
+    V = v.clone();
+    V[1] = v[sr] + p * vg;
+  }
+
+  void stamp(Stamper s, Step step) {
+    double[] x = step.guess;
+    limited = false;
+    model(new double[] {pinVoltage(x, 0), pinVoltage(x, 1), pinVoltage(x, 2)}, true);
+    s.linearized(rows, I, G, V);
+  }
+
+  double[] pinCurrents(double[] x, Step step) {
+    model(new double[] {pinVoltage(x, 0), pinVoltage(x, 1), pinVoltage(x, 2)}, false);
+    return I;
+  }
+}
+
+//----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 //op-amp: pins 0 = - input, 1 = + input, 2 = output. No current flows into the inputs. The output is
 //a voltage (from ground) that follows gain * (V+ - V-), leveling off smoothly at the supply rails:
 //  Vout = mid + half * tanh(gain * (V+ - V-) / half)    (mid, half: middle of and half the rails' span)
