@@ -12,6 +12,7 @@ class Simulator {
   int stride;//each saved step is the n unknowns followed by every element's pin currents
 
   boolean staticCircuit;
+  boolean nonlinear;//has curved parts (diodes...), solved by repeated guesses at every step
   ArrayList<double[]> resultList;//saved steps
   ArrayList<Double> timeList;//time of each saved step
   ArrayList<Double> dts;//time since the previous saved step
@@ -38,6 +39,7 @@ class Simulator {
     staticCircuit = true;
     for (Element el : elements) {
       if (el.dynamic()) staticCircuit = false;
+      if (el.nonlinear()) nonlinear = true;
     }
   }
 
@@ -147,17 +149,70 @@ class Simulator {
     return resultList.get(s)[n + el.out + k];
   }
 
-  //every element writes its entries, then the system is solved. Returns null if it can't be.
+  //solve one step. Returns null if it can't be.
   double[] solveStep(Step step) {
     if (n == 0) return new double[0];//everything is ground: nothing to solve
+    if (!nonlinear) {
+      double[] x = linearSolve(step);
+      if (x == null) println("Unable to simulate circuit");
+      return x;
+    }
+    double[] x = newton(step, step.x != null ? step.x : new double[n], 100);
+    if (x == null) x = sourceStepping(step);
+    if (x == null) println("Unable to simulate circuit: the guesses never settled");
+    return x;
+  }
+
+  //every element writes its entries, then the system is solved once
+  double[] linearSolve(Step step) {
     Stamper s = new Stamper(n);
     for (Element el : elements) el.stamp(s, step);
     double[] result = new GaussianElimination().doTheThing(s.A, s.b);
-    if (result.length == 0) {
-      println("Unable to simulate circuit");
-      return null;
+    return result.length == 0 ? null : result;
+  }
+
+  //Newton's method: write every curved part's tangent at the guess, solve, and use the answer as the
+  //next guess, until the answers stop moving. Returns null if they don't settle in maxTries.
+  double[] newton(Step step, double[] start, int maxTries) {
+    int nets = g.size - 1;
+    double[] guess = start.clone();
+    for (int tries = 0; tries < maxTries; tries++) {
+      step.guess = guess;
+      double[] x = linearSolve(step);
+      if (x == null) return null;
+      boolean settled = tries > 0;
+      for (Element el : elements) if (el.limited) settled = false;
+      for (int i = 0; settled && i < n; i++) {
+        double tol = (i < nets ? 1e-6 : 1e-9) + 1e-6 * Math.max(Math.abs(x[i]), Math.abs(guess[i]));
+        if (!(Math.abs(x[i] - guess[i]) <= tol)) settled = false;
+      }
+      guess = x;
+      if (settled) return guess;
     }
-    return result;
+    return null;
+  }
+
+  //for a circuit Newton can't find its way into: turn the sources up from 0 a bit at a time,
+  //starting each time from the last answer, which is never far from the next
+  double[] sourceStepping(Step step) {
+    for (Element el : elements) if (el.nonlinear()) el.reset();
+    double[] x = new double[n];
+    double scale = 0;
+    double stepSize = 0.1;
+    while (scale < 1) {
+      double next = Math.min(1, scale + stepSize);
+      double[] r = newton(step.scaled(next), x, 50);
+      if (r != null) {
+        x = r;
+        scale = next;
+        stepSize = Math.min(stepSize * 2, 0.25);
+      } else {
+        stepSize /= 4;
+        if (stepSize < 1e-4) return null;
+      }
+    }
+    step.guess = x;
+    return x;
   }
 
   //circuits that don't change over time are solved once

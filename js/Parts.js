@@ -110,6 +110,39 @@ function applyValue(comp, vals) {
 const TWO_PINS = [[50, 0], [-50, 0]];
 const TWO_PIN_READOUT = { v: [0, 1], i: 0, iTo: 1 };
 
+// ----- diodes -----
+
+// anode (pin 0) on the left, cathode on the right, so it points right
+const DIODE_PINS = [[-50, 0], [50, 0]];
+const DIODE_KINDS = ["Standard", "Schottky", "Zener"];
+// forward voltage at 10 mA and ideality factor of each kind (Elements.js DiodeElement)
+const DIODE_MODELS = {
+  Standard: { vf: 0.7, n: 1.8 },
+  Schottky: { vf: 0.3, n: 1.05 },
+  Zener: { vf: 0.7, n: 1.8 },
+};
+function diodeModel(p) {
+  const m = { ...DIODE_MODELS[p.kind] };
+  if (p.kind === "Zener") m.bv = p.breakdown;
+  return m;
+}
+const LED_COLORS = ["Red", "Yellow", "Green", "Blue", "White"];
+const LED_MODELS = {
+  Red: { vf: 1.8, n: 2, rgb: [235, 40, 30] },
+  Yellow: { vf: 2.0, n: 2, rgb: [245, 200, 20] },
+  Green: { vf: 2.1, n: 2, rgb: [40, 200, 60] },
+  Blue: { vf: 3.0, n: 2, rgb: [40, 110, 255] },
+  White: { vf: 3.0, n: 2, rgb: [255, 250, 225] },
+};
+
+// triangle pointing right at the bar
+function drawDiode() {
+  line(-50, 0, -12, 0);
+  line(12, 0, 50, 0);
+  triangle(-12, -12, -12, 12, 12, 0);
+  line(12, -12, 12, 12);
+}
+
 // is a switch closed at the time the circuit is showing (the results' time, or the start)
 function switchShownClosed(c) {
   const t = results && results.active && results.transient ? results.t : 0;
@@ -342,10 +375,88 @@ const PARTS = {
       line(x, 15, x + 4, 22);
     },
   },
+
+  Diode: {
+    name: "Diode", short: "Diode", noun: "diode", sub: "Standard, Schottky or Zener", prefix: "D", unit: "V",
+    pins: DIODE_PINS,
+    box: [40, 20],
+    // voltage from anode to cathode, current through it from anode to cathode
+    readout: TWO_PIN_READOUT,
+    defaults: { kind: "Standard", breakdown: 5.1 },
+    fields(c) {
+      const p = c ? c.params : this.defaults;
+      return [
+        { key: "kind", kind: "choice", label: "Kind", options: DIODE_KINDS, choice: Math.max(0, DIODE_KINDS.indexOf(p.kind)) },
+        {
+          key: "breakdown", label: "Zener voltage", unit: "V", visible: (d) => DIODE_KINDS[d.choice("kind")] === "Zener",
+          value: siText(p.breakdown), check: positive, example: "Conducts backward past this, e.g. 3.3, 5.1, 12",
+        },
+      ];
+    },
+    apply(c, vals) {
+      c.params.kind = DIODE_KINDS[vals.kind];
+      if (c.params.kind === "Zener") c.params.breakdown = vals.breakdown;
+    },
+    label: (c) => (c.params.kind === "Zener" ? `${formatValue(c.params.breakdown, 1)}V zener` : c.params.kind.toLowerCase()),
+    valueText: (c) => (c.params.kind === "Zener" ? `zener, ${eng(c.params.breakdown, "V")}` : c.params.kind.toLowerCase()),
+    element: (c, nets) => new DiodeElement(c, nets, diodeModel(c.params)),
+    draw(c) {
+      drawDiode();
+      if (c.params.kind === "Zener") {
+        line(12, -12, 6, -16);
+        line(12, 12, 18, 16);
+      } else if (c.params.kind === "Schottky") {
+        line(12, -12, 18, -12);
+        line(18, -12, 18, -7);
+        line(12, 12, 6, 12);
+        line(6, 12, 6, 7);
+      }
+    },
+  },
+
+  LED: {
+    name: "LED", short: "LED", noun: "LED", sub: "Lights up with its current", prefix: "D", unit: "V",
+    pins: DIODE_PINS,
+    box: [40, 24],
+    readout: TWO_PIN_READOUT,
+    defaults: { color: "Red" },
+    fields(c) {
+      const p = c ? c.params : this.defaults;
+      return [{ key: "color", kind: "choice", label: "Colour", options: LED_COLORS, choice: Math.max(0, LED_COLORS.indexOf(p.color)) }];
+    },
+    apply(c, vals) {
+      c.params.color = LED_COLORS[vals.color];
+    },
+    label: (c) => c.params.color.toLowerCase(),
+    valueText: (c) => `${c.params.color.toLowerCase()}, about ${LED_MODELS[c.params.color].vf} V`,
+    element: (c, nets) => new DiodeElement(c, nets, LED_MODELS[c.params.color]),
+    draw(c) {
+      // glows with its current at the results' time cursor (full at 20 mA)
+      const i = typeof results !== "undefined" ? results.currentOf(c) : null;
+      if (i !== null && i > 1e-5) {
+        const [r, g, b] = LED_MODELS[c.params.color].rgb;
+        const a = Math.min(1, i / 0.02);
+        push();
+        noStroke();
+        fill(r, g, b, 70 * a);
+        circle(0, 0, 50);
+        fill(r, g, b, 60 + 195 * a);
+        triangle(-12, -12, -12, 12, 12, 0);
+        pop();
+      }
+      drawDiode();
+      // two arrows pointing out
+      for (const x of [-4, 6]) {
+        line(x, -16, x + 8, -26);
+        line(x + 8, -26, x + 2, -25);
+        line(x + 8, -26, x + 7, -20);
+      }
+    },
+  },
 };
 
 // the parts that get an add button, in order (keys 1 to 9 for the first nine)
-const COMPONENT_TYPES = ["Source", "Resistor", "Capacitor", "Inductor", "Ground", "CurrentSource", "Switch", "Potentiometer"];
+const COMPONENT_TYPES = ["Source", "Resistor", "Capacitor", "Inductor", "Ground", "CurrentSource", "Switch", "Potentiometer", "Diode", "LED"];
 
 // units of the parts' values (for labels and dialogs)
 const UNITS = {};

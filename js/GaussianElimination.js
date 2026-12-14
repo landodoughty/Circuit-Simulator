@@ -3,12 +3,22 @@
 // https://introcs.cs.princeton.edu/java/95linear/GaussianElimination.java.html
 
 class GaussianElimination {
-  static EPSILON = 1e-10;
+  static EPSILON = 1e-13;
 
   // arr is an array of rows (modified in place), ans is the right-hand side.
   // Returns an empty array if the matrix is singular or nearly singular.
   doTheThing(arr, ans) {
     const n = ans.length;
+
+    // scale every row so its biggest entry is 1. A circuit can mix 1 GΩ and 1 mΩ parts, so without
+    // this, whether a pivot counts as "nearly 0" would depend on the parts' sizes.
+    for (let i = 0; i < n; i++) {
+      let big = 0;
+      for (let j = 0; j < n; j++) big = Math.max(big, Math.abs(arr[i][j]));
+      if (big === 0) return [];
+      for (let j = 0; j < n; j++) arr[i][j] /= big;
+      ans[i] /= big;
+    }
 
     for (let p = 0; p < n; p++) {
       // find pivot row and swap

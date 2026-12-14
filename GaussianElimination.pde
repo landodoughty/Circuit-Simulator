@@ -2,7 +2,7 @@ class GaussianElimination {
   //This method for solving a linear system of equations of two matrixes is brought to you by:
   //https://introcs.cs.princeton.edu/java/95linear/GaussianElimination.java.html
 
-  private static final double EPSILON = 1e-10;
+  private static final double EPSILON = 1e-13;
   //double[][] arr = {{1.,2.,-1.}
   //                ,{-2.,4.,-1.}
   //                ,{2.,2.,3.}};
@@ -15,6 +15,16 @@ class GaussianElimination {
     int[] indexes = new int[n];//this was for my own reference
     for (int i = 0; i < n; i++) {
       indexes[i]=i;
+    }
+
+    //scale every row so its biggest entry is 1. A circuit can mix 1 GOhm and 1 mOhm parts, so without
+    //this, whether a pivot counts as "nearly 0" would depend on the parts' sizes.
+    for (int i = 0; i < n; i++) {
+      double big = 0;
+      for (int j = 0; j < n; j++) big = Math.max(big, Math.abs(arr[i][j]));
+      if (big == 0) return new double[0];
+      for (int j = 0; j < n; j++) arr[i][j] /= big;
+      ans[i] /= big;
     }
 
     for (int p = 0; p < n; p++) {

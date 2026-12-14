@@ -929,6 +929,9 @@ class Component {
   String switchMode = "Closed";//switch: "Closed", "Open", "Closes" or "Opens" (at switchTime)
   float switchTime = 0;
   float position = 0.5;//potentiometer: where the wiper is, 0 to 1
+  String diodeKind = "Standard";//diode: one of DIODE_KINDS
+  float breakdown = 5.1;//zener voltage
+  String ledColor = "Red";//LED: one of LED_COLORS
   ArrayList<float[]> extras;//more values for the hover card, over time (Parts.pde extras)
   ArrayList<Float> powers;//power absorbed (sources: delivered) over time
 

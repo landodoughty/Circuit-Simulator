@@ -235,6 +235,13 @@ class Results {
     return null;
   }
 
+  //current a part's readout names at the time cursor (0 if there are no results for it)
+  float currentOf(Component comp) {
+    if (!active()) return 0;
+    ResultItem it = itemFor(comp);
+    return it == null ? 0 : valueAt(it.i);
+  }
+
   //----- building -----
 
   //sim has been solved and every component has its voltage/current (or lists of them over time)

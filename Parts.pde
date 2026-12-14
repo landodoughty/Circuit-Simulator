@@ -42,10 +42,22 @@ class PartDef {
 }
 
 //the parts that get an add button, in order (keys 1 to 9 for the first nine)
-String[] PART_TYPES = {"Source", "Resistor", "Capacitor", "Inductor", "Ground", "CurrentSource", "Switch", "Potentiometer"};
+String[] PART_TYPES = {"Source", "Resistor", "Capacitor", "Inductor", "Ground", "CurrentSource", "Switch", "Potentiometer", "Diode", "LED"};
 
 String[] SWITCH_MODES = {"Closed", "Open", "Closes", "Opens"};
 String[] SWITCH_MODE_NAMES = {"Closed", "Open", "Closes at...", "Opens at..."};
+
+//diodes: forward voltage at 10 mA and ideality factor of each kind (Elements.pde DiodeElement)
+String[] DIODE_KINDS = {"Standard", "Schottky", "Zener"};
+double[][] DIODE_MODELS = {{0.7, 1.8}, {0.3, 1.05}, {0.7, 1.8}};
+String[] LED_COLORS = {"Red", "Yellow", "Green", "Blue", "White"};
+double[] LED_VF = {1.8, 2.0, 2.1, 3.0, 3.0};
+int[][] LED_RGB = {{235, 40, 30}, {245, 200, 20}, {40, 200, 60}, {40, 110, 255}, {255, 250, 225}};
+
+int indexOf(String[] list, String s) {
+  for (int i = 0; i < list.length; i++) if (list[i].equals(s)) return i;
+  return 0;
+}
 
 HashMap<String, PartDef> PARTS = makeParts();
 
@@ -90,6 +102,11 @@ HashMap<String, PartDef> makeParts() {
   d.extraLabels = new String[] {"Wiper voltage", "Wiper current"};
   d.extraPins = new int[][] {{2, 1}, {2}};
   m.put("Potentiometer", d);
+
+  //anode (pin 0) on the left, cathode on the right, so it points right
+  int[][] diodePins = {{-50, 0}, {50, 0}};
+  m.put("Diode", new PartDef("Diode", "Diode", "diode", "Standard, Schottky or Zener", "D", "V", diodePins, new int[] {40, 20}));
+  m.put("LED", new PartDef("LED", "LED", "LED", "Lights up with its current", "D", "V", diodePins, new int[] {40, 24}));
   return m;
 }
 
@@ -113,6 +130,11 @@ Element makeElement(Component comp, int[] nets) {
   if (t.equals("CurrentSource")) return new CurrentSourceElement(comp, nets, comp.waveform, comp.value, comp.frequency, comp.offset);
   if (t.equals("Switch")) return new SwitchElement(comp, nets, comp.switchMode, comp.switchTime);
   if (t.equals("Potentiometer")) return new PotentiometerElement(comp, nets, comp.value, comp.position);
+  if (t.equals("Diode")) {
+    int k = indexOf(DIODE_KINDS, comp.diodeKind);
+    return new DiodeElement(comp, nets, DIODE_MODELS[k][0], DIODE_MODELS[k][1], comp.diodeKind.equals("Zener") ? comp.breakdown : 0);
+  }
+  if (t.equals("LED")) return new DiodeElement(comp, nets, LED_VF[indexOf(LED_COLORS, comp.ledColor)], 2, 0);
   return null;
 }
 
@@ -169,6 +191,19 @@ void openPartDialog(String type, Component comp) {
     openDialog(d);
     return;
   }
+  if (type.equals("Diode")) {
+    d.addChoice("kind", "Kind", DIODE_KINDS, comp == null ? 0 : indexOf(DIODE_KINDS, comp.diodeKind));
+    DialogField bf = d.addNumber("breakdown", "Zener voltage", "V", siText(comp == null ? 5.1 : comp.breakdown), "positive");
+    bf.showWith("kind", 2);
+    bf.example = "Conducts backward past this, e.g. 3.3, 5.1, 12";
+    openDialog(d);
+    return;
+  }
+  if (type.equals("LED")) {
+    d.addChoice("color", "Colour", LED_COLORS, comp == null ? 0 : indexOf(LED_COLORS, comp.ledColor));
+    openDialog(d);
+    return;
+  }
   if (type.equals("Potentiometer")) {
     d.addNumber("value", "Resistance (end to end)", "Ω", comp == null ? "" : siText(comp.value), "positive").example = "Examples: 10k, 100k, 1M";
     d.addNumber("position", "Wiper position", "%", siText((comp == null ? 0.5 : comp.position) * 100), "percent").example = "The wiper's arrow on the symbol moves to show it";
@@ -201,6 +236,11 @@ void applyPartValues(Component comp, Dialog d) {
   } else if (comp.type.equals("Potentiometer")) {
     comp.value = d.value("value");
     comp.position = d.value("position") / 100;
+  } else if (comp.type.equals("Diode")) {
+    comp.diodeKind = DIODE_KINDS[d.field("kind").pick];
+    if (comp.diodeKind.equals("Zener")) comp.breakdown = d.value("breakdown");
+  } else if (comp.type.equals("LED")) {
+    comp.ledColor = LED_COLORS[d.field("color").pick];
   } else {
     comp.value = d.value("value");
     comp.startingValue = d.field("start") == null ? 0 : d.value("start");
@@ -224,6 +264,8 @@ String partLabel(Component c) {
     return c.switchMode.toLowerCase();
   }
   if (t.equals("Potentiometer")) return c.formatValue(c.value, 1) + "Ω " + round(c.position * 100) + "%";
+  if (t.equals("Diode")) return c.diodeKind.equals("Zener") ? c.formatValue(c.breakdown, 1) + "V zener" : c.diodeKind.toLowerCase();
+  if (t.equals("LED")) return c.ledColor.toLowerCase();
   if (t.equals("Capacitor")) return c.formatValue(c.value, 1) + "f";
   return c.formatValue(c.value, 1) + unitOf(t);
 }
@@ -246,6 +288,8 @@ String partValueText(Component c) {
     return c.switchMode.toLowerCase();
   }
   if (t.equals("Potentiometer")) return eng(c.value, "Ω") + " at " + round(c.position * 100) + "%";
+  if (t.equals("Diode")) return c.diodeKind.equals("Zener") ? "zener, " + eng(c.breakdown, "V") : c.diodeKind.toLowerCase();
+  if (t.equals("LED")) return c.ledColor.toLowerCase() + ", about " + (float) LED_VF[indexOf(LED_COLORS, c.ledColor)] + " V";
   return eng(c.value, unitOf(t));
 }
 
@@ -333,7 +377,48 @@ void drawSymbol(Component c) {
     line(x, 30, x, 15);
     line(x, 15, x - 4, 22);
     line(x, 15, x + 4, 22);
+  } else if (t.equals("Diode")) {
+    drawDiode();
+    if (c.diodeKind.equals("Zener")) {
+      line(12, -12, 6, -16);
+      line(12, 12, 18, 16);
+    } else if (c.diodeKind.equals("Schottky")) {
+      line(12, -12, 18, -12);
+      line(18, -12, 18, -7);
+      line(12, 12, 6, 12);
+      line(6, 12, 6, 7);
+    }
+  } else if (t.equals("LED")) {
+    //glows with its current at the results' time cursor (full at 20 mA)
+    float i = results != null ? results.currentOf(c) : 0;
+    if (i > 1e-5) {
+      int[] rgb = LED_RGB[indexOf(LED_COLORS, c.ledColor)];
+      float a = min(1, i / 0.02);
+      pushStyle();
+      noStroke();
+      fill(rgb[0], rgb[1], rgb[2], 70 * a);
+      circle(0, 0, 50);
+      fill(rgb[0], rgb[1], rgb[2], 60 + 195 * a);
+      triangle(-12, -12, -12, 12, 12, 0);
+      popStyle();
+    }
+    drawDiode();
+    //two arrows pointing out
+    for (int x = -4; x <= 6; x += 10) {
+      line(x, -16, x + 8, -26);
+      line(x + 8, -26, x + 2, -25);
+      line(x + 8, -26, x + 7, -20);
+    }
   }
+}
+
+//triangle pointing right at the bar
+void drawDiode() {
+  noFill();
+  line(-50, 0, -12, 0);
+  line(12, 0, 50, 0);
+  triangle(-12, -12, -12, 12, 12, 0);
+  line(12, -12, 12, 12);
 }
 
 //resistor zigzag between two pins 100 apart

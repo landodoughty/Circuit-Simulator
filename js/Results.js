@@ -353,6 +353,13 @@ class Results {
     return f >= 0 ? lerpColor(base, color(214, 40, 40), f) : lerpColor(base, color(25, 100, 210), -f);
   }
 
+  // current a part's readout names at the time cursor (null if there are no results for it)
+  currentOf(comp) {
+    if (!this.active) return null;
+    const it = this.byComp.get(comp);
+    return it ? this.valueAt(it.i) : null;
+  }
+
   drawOverlay() {
     if (!this.showTags) return;
     for (const it of this.items) this.drawPartTag(it);

@@ -50,6 +50,21 @@ class Stamper {
     add(r1, br, 1);
     add(r2, br, -1);
   }
+
+  //a part whose pin currents depend on its pin voltages in some curved way (diodes, transistors...),
+  //replaced by its tangent at the guess: pin voltages V give currents I (flowing into the part at each
+  //pin) and G[j][k] = how fast the current into pin j changes with the voltage of pin k. Near the guess
+  //the current into pin j is I[j] + sum over k of G[j][k] (v_k - V[k]).
+  void linearized(int[] rows, double[] I, double[][] G, double[] V) {
+    for (int j = 0; j < rows.length; j++) {
+      double c = I[j];
+      for (int k = 0; k < rows.length; k++) {
+        add(rows[j], rows[k], G[j][k]);
+        c -= G[j][k] * V[k];
+      }
+      rhs(rows[j], -c);
+    }
+  }
 }
 
 //the time step being solved, given to every element's stamp
@@ -59,13 +74,24 @@ class Step {
   //"dc"; "trap" (trapezoidal) for a time step; or "be" (backward Euler), used for the first step
   //and for steps with a sudden jump in them, where trapezoidal would ring
   String method;
-  double[] x;//the solution of the previous step (or of the last guess while iterating)
+  double[] x;//the solution of the previous step (null for the first)
+  //the solution being improved on, for parts that curve (nonlinear), which are solved by guessing,
+  //writing their tangent at the guess, solving, and repeating until it settles
+  double[] guess;
+  double scale = 1;//how much of their value the sources give (1; less while easing into a hard circuit)
 
   Step(double t, double dt, String method, double[] x) {
     this.t = t;
     this.dt = dt;
     this.method = method;
     this.x = x;
+  }
+
+  //the same step with the sources turned to scale
+  Step scaled(double scale) {
+    Step s = new Step(t, dt, method, x);
+    s.scale = scale;
+    return s;
   }
 
   boolean dc() {
@@ -102,6 +128,14 @@ class Element {
   boolean dynamic() {
     return false;
   }
+
+  //true if its currents aren't simply proportional to its voltages (it needs the guess of the step).
+  //Such an element sets limited when it held back a big jump in the guess, which means the guesses
+  //haven't settled yet.
+  boolean nonlinear() {
+    return false;
+  }
+  boolean limited = false;
 
   //forget anything remembered from a previous run
   void reset() {
@@ -193,7 +227,7 @@ class VoltageSourceElement extends Element {
     //V(+) - V(-) = source voltage
     s.add(branch, r2, 1);
     s.add(branch, r1, -1);
-    s.rhs(branch, valueAt(step.t));
+    s.rhs(branch, valueAt(step.t) * step.scale);
     //its current leaves the + side net and comes back at the - side
     s.branchCurrent(r2, r1, branch);
   }
@@ -346,11 +380,11 @@ class CurrentSourceElement extends Element {
   }
 
   void stamp(Stamper s, Step step) {
-    s.current(rows[0], rows[1], valueAt(step.t));
+    s.current(rows[0], rows[1], valueAt(step.t) * step.scale);
   }
 
   double[] pinCurrents(double[] x, Step step) {
-    double i = valueAt(step.t);
+    double i = valueAt(step.t) * step.scale;
     return new double[] {i, -i};
   }
 }
@@ -429,6 +463,101 @@ class PotentiometerElement extends Element {
     double i0 = (pinVoltage(x, 0) - vw) / r0;
     double i1 = (pinVoltage(x, 1) - vw) / r1;
     return new double[] {i0, i1, -i0 - i1};
+  }
+}
+
+//----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+//semiconductor junctions
+
+final double VT = 0.025852;//thermal voltage at room temperature (300 K)
+final double GMIN = 1e-12;//tiny conductance across every junction, so an off junction never leaves a net floating
+
+//e^v, but growing in a straight line past e^80 so a wild guess can't overflow
+double safeExp(double v) {
+  return v > 80 ? Math.exp(80) * (1 + v - 80) : Math.exp(v);
+}
+
+//SPICE's limit on how far a junction's voltage may move in one guess. The current grows so fast
+//(10x every 60 mV) that a full jump would overshoot wildly; past vCrit, moves are cut to a log step.
+double limitJunction(double vNew, double vOld, double nVt, double vCrit) {
+  if (vNew > vCrit && Math.abs(vNew - vOld) > 2 * nVt) {
+    if (vOld > 0) {
+      double arg = 1 + (vNew - vOld) / nVt;
+      return arg > 0 ? vOld + nVt * Math.log(arg) : vCrit;
+    }
+    return nVt * Math.log(vNew / nVt);
+  }
+  return vNew;
+}
+
+//voltage where a junction's current starts growing quickly (where limiting starts)
+double criticalVoltage(double is, double nVt) {
+  return nVt * Math.log(nVt / (Math.sqrt(2) * is));
+}
+
+//----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+//diode: current flows from the anode (pin 0) to the cathode (pin 1)
+//  i = Is (e^(v / n Vt) - 1)
+//vf: forward voltage at 10 mA, n: ideality, bv: reverse breakdown voltage of a zener (0 for none).
+//A zener conducts backward past bv: 1 mA at exactly bv, growing 10x every 60 mV past it.
+
+final double ZENER_KNEE = 1e-3;
+
+class DiodeElement extends Element {
+  double nVt, is, bv, vCrit, vCritB;
+  double vd;//junction voltage the last guess used
+
+  DiodeElement(Component comp, int[] nets, double vf, double n, double bv) {
+    super(comp, nets);
+    nVt = n * VT;
+    is = 0.01 / Math.exp(vf / nVt);
+    this.bv = bv;
+    vCrit = criticalVoltage(is, nVt);
+    vCritB = criticalVoltage(ZENER_KNEE, VT);
+    reset();
+  }
+
+  boolean nonlinear() {
+    return true;
+  }
+
+  void reset() {
+    vd = 0;
+    limited = false;
+  }
+
+  //current from anode to cathode at junction voltage v ([0]), and its slope ([1])
+  double[] iv(double v) {
+    double e = safeExp(v / nVt);
+    double i = is * (e - 1) + GMIN * v;
+    double g = is / nVt * e + GMIN;
+    if (bv > 0) {
+      double eb = safeExp((-v - bv) / VT);
+      i -= ZENER_KNEE * eb;
+      g += ZENER_KNEE / VT * eb;
+    }
+    return new double[] {i, g};
+  }
+
+  void stamp(Stamper s, Step step) {
+    double v = voltageAcross(step.guess);
+    double lim;
+    if (bv > 0 && v < 0) {
+      //limit the breakdown side the same way, measured from the breakdown voltage
+      lim = -bv - limitJunction(-v - bv, -vd - bv, VT, vCritB);
+    } else {
+      lim = limitJunction(v, vd, nVt, vCrit);
+    }
+    limited = Math.abs(lim - v) > 1e-12;
+    vd = lim;
+    double[] r = iv(vd);
+    double i = r[0], g = r[1];
+    s.linearized(rows, new double[] {i, -i}, new double[][] {{g, -g}, {-g, g}}, new double[] {vd, 0});
+  }
+
+  double[] pinCurrents(double[] x, Step step) {
+    double i = iv(voltageAcross(x))[0];
+    return new double[] {i, -i};
   }
 }
 

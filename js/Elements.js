@@ -47,6 +47,21 @@ class Stamper {
     this.add(r1, br, 1);
     this.add(r2, br, -1);
   }
+
+  // a part whose pin currents depend on its pin voltages in some curved way (diodes, transistors...),
+  // replaced by its tangent at the guess: pin voltages V give currents I (flowing into the part at each
+  // pin) and G[j][k] = how fast the current into pin j changes with the voltage of pin k. Near the guess
+  // the current into pin j is I[j] + sum over k of G[j][k] (v_k - V[k]).
+  linearized(rows, I, G, V) {
+    for (let j = 0; j < rows.length; j++) {
+      let c = I[j];
+      for (let k = 0; k < rows.length; k++) {
+        this.add(rows[j], rows[k], G[j][k]);
+        c -= G[j][k] * V[k];
+      }
+      this.rhs(rows[j], -c);
+    }
+  }
 }
 
 // the time step being solved, given to every element's stamp:
@@ -54,7 +69,10 @@ class Stamper {
 //   dt     length of the step (0 for a DC solve)
 //   method "dc"; "trap" (trapezoidal) for a time step; or "be" (backward Euler), used for the
 //          first step and for steps with a sudden jump in them, where trapezoidal would ring
-//   x      the solution of the previous step (or of the last guess while iterating)
+//   x      the solution of the previous step (null for the first)
+//   guess  the solution being improved on, for parts that curve (nonlinear), which are solved by
+//          guessing, writing their tangent at the guess, solving, and repeating until it settles
+//   scale  how much of their value the sources give (1; less while easing into a hard circuit)
 
 //----------------------------------------------------------------------------------------------------
 
@@ -75,6 +93,13 @@ class Element {
 
   // true if the element changes over time (anything here makes the circuit time based)
   get dynamic() {
+    return false;
+  }
+
+  // true if its currents aren't simply proportional to its voltages (it needs the guess of the step).
+  // Such an element sets this.limited when it held back a big jump in the guess, which means the
+  // guesses haven't settled yet.
+  get nonlinear() {
     return false;
   }
 
@@ -160,7 +185,7 @@ class VoltageSourceElement extends Element {
     // V(+) - V(-) = source voltage
     s.add(br, r2, 1);
     s.add(br, r1, -1);
-    s.rhs(br, this.valueAt(step.t));
+    s.rhs(br, this.valueAt(step.t) * (step.scale ?? 1));
     // its current leaves the + side net and comes back at the - side
     s.branchCurrent(r2, r1, br);
   }
@@ -310,11 +335,11 @@ class CurrentSourceElement extends Element {
   }
 
   stamp(s, step) {
-    s.current(this.rows[0], this.rows[1], this.valueAt(step.t));
+    s.current(this.rows[0], this.rows[1], this.valueAt(step.t) * (step.scale ?? 1));
   }
 
   pinCurrents(x, step) {
-    const i = this.valueAt(step.t);
+    const i = this.valueAt(step.t) * (step.scale ?? 1);
     return [i, -i];
   }
 }
@@ -393,6 +418,97 @@ class PotentiometerElement extends Element {
     const i0 = (this.pinVoltage(x, 0) - vw) / this.r0;
     const i1 = (this.pinVoltage(x, 1) - vw) / this.r1;
     return [i0, i1, -i0 - i1];
+  }
+}
+
+//----------------------------------------------------------------------------------------------------
+// semiconductor junctions
+
+const VT = 0.025852; // thermal voltage at room temperature (300 K)
+const GMIN = 1e-12; // tiny conductance across every junction, so an off junction never leaves a net floating
+
+// e^v, but growing in a straight line past e^80 so a wild guess can't overflow
+function safeExp(v) {
+  return v > 80 ? Math.exp(80) * (1 + v - 80) : Math.exp(v);
+}
+
+// SPICE's limit on how far a junction's voltage may move in one guess. The current grows so fast
+// (10x every 60 mV) that a full jump would overshoot wildly; past vCrit, moves are cut to a log step.
+function limitJunction(vNew, vOld, nVt, vCrit) {
+  if (vNew > vCrit && Math.abs(vNew - vOld) > 2 * nVt) {
+    if (vOld > 0) {
+      const arg = 1 + (vNew - vOld) / nVt;
+      return arg > 0 ? vOld + nVt * Math.log(arg) : vCrit;
+    }
+    return nVt * Math.log(vNew / nVt);
+  }
+  return vNew;
+}
+
+// voltage where a junction's current starts growing quickly (where limiting starts)
+function criticalVoltage(is, nVt) {
+  return nVt * Math.log(nVt / (Math.SQRT2 * is));
+}
+
+//----------------------------------------------------------------------------------------------------
+// diode: current flows from the anode (pin 0) to the cathode (pin 1)
+//   i = Is (e^(v / n Vt) - 1)
+// model: vf (forward voltage at 10 mA), n (ideality), bv (reverse breakdown voltage of a zener, or 0).
+// A zener conducts backward past bv: 1 mA at exactly bv, growing 10x every 60 mV past it.
+
+const ZENER_KNEE = 1e-3;
+
+class DiodeElement extends Element {
+  constructor(comp, nets, model) {
+    super(comp, nets);
+    this.nVt = model.n * VT;
+    this.is = 0.01 / Math.exp(model.vf / this.nVt);
+    this.bv = model.bv || 0;
+    this.vCrit = criticalVoltage(this.is, this.nVt);
+    this.vCritB = criticalVoltage(ZENER_KNEE, VT);
+    this.reset();
+  }
+
+  get nonlinear() {
+    return true;
+  }
+
+  reset() {
+    this.vd = 0; // junction voltage the last guess used
+    this.limited = false;
+  }
+
+  // current from anode to cathode at junction voltage v, and its slope
+  iv(v) {
+    const e = safeExp(v / this.nVt);
+    let i = this.is * (e - 1) + GMIN * v;
+    let g = (this.is / this.nVt) * e + GMIN;
+    if (this.bv > 0) {
+      const eb = safeExp((-v - this.bv) / VT);
+      i -= ZENER_KNEE * eb;
+      g += (ZENER_KNEE / VT) * eb;
+    }
+    return { i, g };
+  }
+
+  stamp(s, step) {
+    const v = this.voltageAcross(step.guess);
+    let vd;
+    if (this.bv > 0 && v < 0) {
+      // limit the breakdown side the same way, measured from the breakdown voltage
+      vd = -this.bv - limitJunction(-v - this.bv, -this.vd - this.bv, VT, this.vCritB);
+    } else {
+      vd = limitJunction(v, this.vd, this.nVt, this.vCrit);
+    }
+    this.limited = Math.abs(vd - v) > 1e-12;
+    this.vd = vd;
+    const { i, g } = this.iv(vd);
+    s.linearized(this.rows, [i, -i], [[g, -g], [-g, g]], [vd, 0]);
+  }
+
+  pinCurrents(x) {
+    const i = this.iv(this.voltageAcross(x)).i;
+    return [i, -i];
   }
 }
 

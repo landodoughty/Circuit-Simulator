@@ -25,6 +25,8 @@ class Simulator {
 
     // circuit is static if nothing in it changes over time (only resistors and DC sources)
     this.staticCircuit = !this.elements.some((el) => el.dynamic);
+    // a circuit with curved parts (diodes...) is solved by repeated guesses at every step
+    this.nonlinear = this.elements.some((el) => el.nonlinear);
 
     // results of a transient simulation
     this.flat = [];      // all results, one step after another (step k starts at k * stride)
@@ -143,17 +145,70 @@ class Simulator {
     return this.flat[s * this.stride + this.n + el.out + k];
   }
 
-  // every element writes its entries, then the system is solved. Returns null if it can't be.
+  // solve one step. Returns null if it can't be.
   solveStep(step) {
     if (this.n === 0) return new Float64Array(0); // everything is ground: nothing to solve
+    if (!this.nonlinear) {
+      const x = this.linearSolve(step);
+      if (!x) console.log("Unable to simulate circuit");
+      return x;
+    }
+    let x = this.newton(step, step.x ? step.x : new Float64Array(this.n), 100);
+    if (!x) x = this.sourceStepping(step);
+    if (!x) console.log("Unable to simulate circuit: the guesses never settled");
+    return x;
+  }
+
+  // every element writes its entries, then the system is solved once
+  linearSolve(step) {
     const s = new Stamper(this.n);
     for (const el of this.elements) el.stamp(s, step);
     const result = new GaussianElimination().doTheThing(s.A, s.b);
-    if (result.length === 0) {
-      console.log("Unable to simulate circuit");
-      return null;
+    return result.length === 0 ? null : result;
+  }
+
+  // Newton's method: write every curved part's tangent at the guess, solve, and use the answer as the
+  // next guess, until the answers stop moving. Returns null if they don't settle in maxTries.
+  newton(step, start, maxTries) {
+    const nets = this.g.size - 1;
+    let guess = Float64Array.from(start);
+    for (let tries = 0; tries < maxTries; tries++) {
+      step.guess = guess;
+      const x = this.linearSolve(step);
+      if (!x) return null;
+      let settled = tries > 0 && !this.elements.some((el) => el.limited);
+      for (let i = 0; settled && i < this.n; i++) {
+        const tol = (i < nets ? 1e-6 : 1e-9) + 1e-6 * Math.max(Math.abs(x[i]), Math.abs(guess[i]));
+        if (!(Math.abs(x[i] - guess[i]) <= tol)) settled = false;
+      }
+      guess = Float64Array.from(x);
+      if (settled) return guess;
     }
-    return result;
+    return null;
+  }
+
+  // for a circuit Newton can't find its way into: turn the sources up from 0 a bit at a time,
+  // starting each time from the last answer, which is never far from the next
+  sourceStepping(step) {
+    for (const el of this.elements) if (el.nonlinear) el.reset();
+    let x = new Float64Array(this.n);
+    let scale = 0;
+    let stepSize = 0.1;
+    while (scale < 1) {
+      const next = Math.min(1, scale + stepSize);
+      const tryStep = { ...step, scale: next };
+      const r = this.newton(tryStep, x, 50);
+      if (r) {
+        x = r;
+        scale = next;
+        stepSize = Math.min(stepSize * 2, 0.25);
+      } else {
+        stepSize /= 4;
+        if (stepSize < 1e-4) return null;
+      }
+    }
+    step.guess = x;
+    return x;
   }
 
   // circuits that don't change over time are solved once
