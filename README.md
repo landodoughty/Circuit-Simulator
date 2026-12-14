@@ -1,5 +1,5 @@
 # Circuit-Simulator
-A circuit simulator for passive circuits containing resistors, inductors, capacitors, and voltage sources (DC, AC sine, square, triangle, and sawtooth)
+A circuit simulator for circuits with resistors, capacitors, inductors, transformers, potentiometers, switches, voltage and current sources (DC, AC sine, square, triangle, and sawtooth), diodes (standard, Schottky and Zener), LEDs, op-amps, and transistors (BJT and MOSFET)
 
 All code is provided broken down into general categorized files, most of these files have multiple classes within. A ZIP is also provided for the app itself, but you will have to dowload OpenJDK 17. If you do not want to do that, you can simply create a Processing sketch and add all the original code files and use that to run the program.
 
@@ -17,7 +17,7 @@ Each `.js` file in [js/](js/) corresponds to the `.pde` file of the same name (`
 
 **The screen**
 Everything you click is in the column on the left side of the screen, styled like the results panel:
-* **Add a part:** Source, Resistor, Capacitor and Inductor, each with a small picture of the part. Keys 1-4 do the same.
+* **Add a part:** a grid of buttons, each with a small picture of the part (see **The parts** below). Hovering over one says what it is. Keys 1-9 add the first nine.
 * **Simulate** (or press 'S'). Under it is a note saying whether results are showing or the circuit has changed since the last run.
 * **Show:** tick boxes for the grid, nodes, part values, the crosshair, the results panel and the results on the parts (the last two are greyed out until there are results), then the zoom level with -, + and Reset buttons.
 * **Controls:** the keys and clicks for whatever you are doing right now. It changes while you place a part, draw a wire or move something, and lists the time cursor keys when time-based results are showing.
@@ -28,7 +28,19 @@ Anything that needs values (adding or editing a part, simulating, the time curso
 Values can be typed as plain numbers (0.0035), in scientific notation (3.5e-3), or with a metric prefix: p, n, u, m, k, M, G (4.7k, 10u, 2.2n, 1M). Lowercase m is milli and capital M is mega.
 
 **Placing Components**
-Click a part in the side column (or press 1-4) and fill in its dialog: resistance, capacitance or inductance, plus a starting voltage (capacitors) or current (inductors), which starts at 0. Values must be more than 0. Press Enter or click Add, then click on the grid to place the part. Use 'R' to rotate it first if you like; Escape cancels. Choosing another part while one is waiting to be placed swaps it.
+Click a part in the side column (or press 1-9) and fill in its dialog, for example resistance, capacitance or inductance, plus a starting voltage (capacitors) or current (inductors), which starts at 0. Values must be more than 0. Press Enter or click Add, then click on the grid to place the part. Use 'R' to rotate it first if you like; Escape cancels. Choosing another part while one is waiting to be placed swaps it. A ground symbol has no settings, so it goes straight to placing.
+
+**The parts**
+* **Source** (voltage) and **Current source**: DC or a wave (see Sources below). A current source pushes its current out of the end its arrow points to.
+* **Resistor**, **Capacitor** (with a starting voltage) and **Inductor** (with a starting current).
+* **Ground**: sets which node is 0 V. Every node with a ground symbol on it is joined into node A. Without one, node A is the - side of the first source.
+* **Switch**: closed, open, or closes or opens at a time you choose (the symbol shows its state at the time cursor).
+* **Pot** (potentiometer): a resistor with a third pin, the wiper, set from 0% to 100% of the way from one end to the other. Its hover card adds the wiper's voltage and current.
+* **Diode**: standard (about 0.7 V forward at 10 mA), Schottky (about 0.3 V) or Zener, which also conducts backward past the voltage you give it. The anode is on the left of the symbol.
+* **LED**: red, yellow, green, blue or white (about 1.8 V to 3 V forward). After simulating it glows with its current at the time cursor, fully at 20 mA.
+* **Op-amp**: - input, + input and output. The inputs take no current; the output follows 100k (or the gain you set) times the difference between the inputs, leveling off at the supply voltages you set (±15 V to start, or 0 V to 5 V for a single supply). Its hover card adds the input difference.
+* **Transformer**: two coils on one core, with 4 pins. Set the primary's inductance, the turns ratio (2 doubles the voltage, 0.1 steps it down 10 times) and the coupling (1 is perfect, 0.99 to start). The dots mark the ends that rise together. The secondary doesn't need to be connected to the primary or to ground. Its hover card adds the secondary's voltage and current.
+* **BJT** (NPN or PNP) with the current gain (beta) you set, and **MOSFET** (N or P channel) with a threshold voltage and gain k. Pins: collector/drain at the top, base/gate on the left, emitter/source at the bottom. Their hover cards add the base-emitter voltage and base current, or the gate-source voltage.
 
 **Sources**
 The source dialog starts with a row of buttons for the type: DC, Sine (AC), Square, Triangle or Sawtooth. Click one, or press its number (1-5), which also moves on to the next box ready for typing. A DC source just needs its voltage and is drawn as a battery. The others ask for the amplitude (peak voltage), the frequency and a DC offset (which starts at 0), and the dialog shows how long one cycle is and what range the wave covers. Waves are drawn as a circle with the shape of their wave inside. Every wave starts at its offset at time 0 and rises (a square wave starts at its high value). The '+' marks the positive side. Any source other than DC makes the circuit time based. Hovering over a source after simulating shows its voltage and current like any other component.
@@ -50,11 +62,11 @@ Changing the circuit clears the previous simulation results, so simulate again t
 * Reset circuit (at the bottom of the side column) clears the whole circuit and resets the view. It asks first and says how many parts and wires will go. Cancel has focus, so pressing Enter or Escape keeps your circuit; click Reset (or press Tab, then Enter) to clear it.
 
 **Simulating the circuit**
-Click Simulate or press 'S'. Anything half done is finished first (a wire being drawn ends where it is, a part waiting to be placed is dropped). If your circuit only has DC sources and resistors, it is solved straight away. If it has capacitors, inductors, or non-DC sources, a dialog asks how long to simulate for and the time step. It shows how many steps that is (and warns if it is over the 1,500,000 step limit, where the run stops early), and if there are wave sources it suggests a step that follows the fastest one well. The boxes start with the values you used last time, so re-simulating after a change is just S, Enter. A time step well below the fastest thing in the circuit works well (for example 1/100 of a wave's period, or of R×C).
+Click Simulate or press 'S'. Anything half done is finished first (a wire being drawn ends where it is, a part waiting to be placed is dropped). If nothing in your circuit changes over time, it is solved straight away. If it has capacitors, inductors, transformers, switches that change, or non-DC sources, a dialog asks how long to simulate for and the time step. It shows how many steps that is (and warns if it is over the 1,500,000 step limit, where the run stops early), and if there are wave sources it suggests a step that follows the fastest one well. The boxes start with the values you used last time, so re-simulating after a change is just S, Enter. A time step well below the fastest thing in the circuit works well (for example 1/100 of a wave's period, or of R×C).
 
 **Reading the results**
 After simulating, the results are shown in three places:
-* **On the circuit.** Every part gets a name (V1, R1, C1, L1...) and a tag with its voltage and current, with an arrow showing which way the current flows. Every node gets a tag with its voltage relative to ground (node A, the - side of the first source). Wires are colored by voltage: gray at 0 V, red for positive, blue for negative.
+* **On the circuit.** Every part gets a name (V1, R1, C1, L1, D1, U1, Q1...) and a tag with its voltage and current, with an arrow showing which way the current flows. Every node gets a tag with its voltage relative to ground (node A). Wires are colored by voltage: gray at 0 V, red for positive, blue for negative.
 * **Hover card.** Hovering over a part shows its voltage, current and power. For a source the power is what it delivers; for everything else it is what the part absorbs. In a time based circuit the card also shows the minimum, maximum and RMS of the voltage and current over the whole simulation.
 * **Results panel** at the bottom of the screen, to the right of the side column. Hide folds it down to its header, X closes it, and the "Results panel" tick box in the side column brings it back. The "Results on parts" tick box hides or shows the voltage/current tags on the parts and nodes separately, so you can have the panel without the tags, the tags without the panel, or neither. Wires stay colored by voltage, and the hover card and time cursor keys keep working, whichever is hidden.
   * DC circuits: a table of every part's voltage, current and power, a power balance (what the sources deliver against what the parts absorb), and a list of node voltages. Hovering over a row highlights that part on the circuit.
@@ -68,4 +80,8 @@ Time cursor controls (time based circuits):
 * 'V' and 'C' find when a part's voltage or current reaches a value you type in, and move the cursor there. They search forward from the cursor, and the box starts with the last value you searched for, so pressing 'V' and Enter again finds the next time the value is reached (useful for waves). The part searched is the one under the mouse, or else the last one you ticked.
 * Scrolling over the plots zooms the time axis around the mouse. 'F' or the Fit button shows the whole simulation again.
 
-Signs in the panel and plots: for resistors, capacitors and inductors, voltage is measured from the part's first node to its second, and positive current flows through the part from its first node to its second. For sources, voltage is the + side minus the - side, and positive current flows out of the + side. The tags on the circuit show sizes, and the arrow shows the direction.
+Signs in the panel and plots: for resistors, capacitors and inductors, voltage is measured from the part's first node to its second, and positive current flows through the part from its first node to its second. For sources, voltage is the + side minus the - side, and positive current flows out of the + side. Other parts say what their voltage and current are at the bottom of their hover card (for example, a transistor's voltage is collector minus emitter and its current is the collector current). The tags on the circuit show sizes, and the arrow shows the direction.
+
+# HOW IT WORKS
+
+The simulator uses modified nodal analysis: every node's voltage is an unknown, plus the current through each voltage source, inductor, switch, transformer coil and op-amp output, and each part writes its own entries into the system of equations. Capacitors, inductors and transformers are stepped through time with the trapezoidal method, switching to backward Euler for the first step and around sudden jumps (a square wave's edge, a switch) so they don't ring. Diodes, LEDs, op-amps and transistors are solved with Newton's method at every step: the simulator guesses, replaces each part with its tangent at the guess, solves, and repeats until the answers settle, limiting how far a diode junction's voltage can move per guess. If that fails it eases the sources up from 0. An op-amp with positive feedback (a Schmitt trigger) is never left balanced between its rails. Any part of a circuit with no path to ground (a transformer's secondary, say) is tied to ground through 1 GΩ so it can be solved.
