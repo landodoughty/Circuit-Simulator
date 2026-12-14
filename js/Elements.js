@@ -288,6 +288,115 @@ class InductorElement extends Element {
 }
 
 //----------------------------------------------------------------------------------------------------
+// current source: pushes its current through itself from pin 0 to pin 1, so it comes out at pin 1
+
+class CurrentSourceElement extends Element {
+  constructor(comp, nets, wave) {
+    super(comp, nets);
+    this.wave = wave; // { waveform, value, frequency, offset }
+  }
+
+  get dynamic() {
+    return this.wave.waveform !== "DC";
+  }
+
+  valueAt(t) {
+    const w = this.wave;
+    return waveValue(w.waveform, w.value, w.frequency, w.offset, t);
+  }
+
+  jumpsBetween(t0, t1) {
+    return waveJumps(this.wave.waveform, this.wave.frequency, t0, t1);
+  }
+
+  stamp(s, step) {
+    s.current(this.rows[0], this.rows[1], this.valueAt(step.t));
+  }
+
+  pinCurrents(x, step) {
+    const i = this.valueAt(step.t);
+    return [i, -i];
+  }
+}
+
+//----------------------------------------------------------------------------------------------------
+// switch: its current is an extra unknown. Closed, the row says V1 - V2 = 0 (a perfect wire);
+// open, it says the current is 0. mode is "Closed", "Open", "Closes" or "Opens" (at time).
+
+class SwitchElement extends Element {
+  constructor(comp, nets, mode, time) {
+    super(comp, nets);
+    this.mode = mode;
+    this.time = time;
+  }
+
+  get extraRows() {
+    return 1;
+  }
+
+  get dynamic() {
+    return this.mode === "Closes" || this.mode === "Opens";
+  }
+
+  closedAt(t) {
+    return switchClosedAt(this.mode, this.time, t);
+  }
+
+  jumpsBetween(t0, t1) {
+    return this.dynamic && t0 < this.time && this.time <= t1;
+  }
+
+  stamp(s, step) {
+    const [r1, r2] = this.rows;
+    const br = this.branch;
+    s.branchCurrent(r1, r2, br);
+    if (this.closedAt(step.t)) {
+      s.add(br, r1, 1);
+      s.add(br, r2, -1);
+    } else {
+      s.add(br, br, 1);
+    }
+  }
+
+  pinCurrents(x) {
+    const i = x[this.branch];
+    return [i, -i];
+  }
+}
+
+// is a switch closed at time t (a switch that changes does so at time "at")
+function switchClosedAt(mode, at, t) {
+  if (mode === "Closes") return t >= at;
+  if (mode === "Opens") return t < at;
+  return mode === "Closed";
+}
+
+//----------------------------------------------------------------------------------------------------
+// potentiometer: a resistor with a wiper (pin 2). position 0..1 is how far the wiper is from pin 1
+// toward pin 0, so the resistance from pin 1 to the wiper is position * R
+
+class PotentiometerElement extends Element {
+  constructor(comp, nets, ohms, position) {
+    super(comp, nets);
+    // never exactly 0 ohms (that would be an infinite conductance)
+    this.r0 = Math.max(ohms * (1 - position), 1e-3); // pin 0 to wiper
+    this.r1 = Math.max(ohms * position, 1e-3); // wiper to pin 1
+  }
+
+  stamp(s) {
+    s.conductance(this.rows[0], this.rows[2], 1 / this.r0);
+    s.conductance(this.rows[2], this.rows[1], 1 / this.r1);
+  }
+
+  pinCurrents(x) {
+    const vw = this.pinVoltage(x, 2);
+    const i0 = (this.pinVoltage(x, 0) - vw) / this.r0;
+    const i1 = (this.pinVoltage(x, 1) - vw) / this.r1;
+    return [i0, i1, -i0 - i1];
+  }
+}
+
+//----------------------------------------------------------------------------------------------------
 // source waveforms
 
 const WAVEFORMS = ["DC", "Sine (AC)", "Square", "Triangle", "Sawtooth"];

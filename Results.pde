@@ -138,6 +138,9 @@ class ResultItem {
   boolean selected = false;
   int col = 0;
   boolean isSource;
+  float[] p;//power delivered (sources) or absorbed, over time
+  String[] extraLabels = {};//more values for the hover card (Parts.pde extras)
+  float[][] extras = {};
   float[][] stats;//{min, max, avg, rms} for voltage and current
   String cacheKey = "";
   double[] cacheV;
@@ -259,18 +262,20 @@ class Results {
       ResultItem it = new ResultItem();
       it.comp = comp;
       it.name = prefix + n;
-      it.isSource = partDef(comp.type).delivers;
-      if (sim.staticCircuit) {
-        it.v = new float[] {comp.voltage};
-        it.i = new float[] {comp.current};
-      } else {
-        it.v = new float[N];
-        it.i = new float[N];
-        for (int k = 0; k < N; k++) {
-          it.v[k] = comp.voltages.get(k);
-          it.i[k] = comp.currents.get(k);
-        }
+      comp.designator = it.name;
+      PartDef def = partDef(comp.type);
+      it.isSource = def.delivers;
+      int steps = comp.voltages.size();
+      it.v = new float[steps];
+      it.i = new float[steps];
+      it.p = new float[steps];
+      for (int k = 0; k < steps; k++) {
+        it.v[k] = comp.voltages.get(k);
+        it.i[k] = comp.currents.get(k);
+        it.p[k] = comp.powers.get(k);
       }
+      it.extraLabels = def.extraLabels;
+      it.extras = comp.extras.toArray(new float[0][]);
       items.add(it);
     }
 
@@ -308,7 +313,7 @@ class Results {
     if (isTransient()) {
       int picked = 0;
       for (ResultItem it : items) {
-        if ((it.comp.type.equals("Capacitor") || it.comp.type.equals("Inductor")) && picked < 3) {
+        if (partDef(it.comp.type).reactive && picked < 3) {
           select(it, true);
           picked++;
         }
@@ -514,10 +519,14 @@ class Results {
   //side of a part away from its value label (where its results tag goes): +1 below/right, -1 above/left
   int tagSide(Component c) {
     int rot = (c.rotation % 360 + 360) % 360;
-    boolean waveLabel = c.type.equals("Source") && !c.waveform.equals("DC");
-    int labelSide;
-    if (rot % 180 == 0) labelSide = waveLabel || rot == 0 ? 1 : -1;
-    else labelSide = waveLabel || rot == 270 ? 1 : -1;
+    //which side the value label is on (a long label goes under, or right of, the part)
+    int labelSide = 1;
+    if (!longLabel(c)) {
+      int[] at = partDef(c.type).labelAt;
+      PVector p = rotatePin(at[0], at[1], 0, 0, rot);
+      float side = Math.signum(rot % 180 == 0 ? p.y : p.x);
+      labelSide = side == 0 ? 1 : (int) side;
+    }
     return -labelSide;
   }
 
@@ -547,9 +556,9 @@ class Results {
     float bx, by;
     if (horizontal) {
       bx = c.x - w / 2;
-      by = out < 0 ? c.y - 30 - h : c.y + 30;
+      by = out < 0 ? c.y - def.tagGap - h : c.y + def.tagGap;
     } else {
-      bx = out > 0 ? c.x + 30 : c.x - 30 - w;
+      bx = out > 0 ? c.x + def.tagGap : c.x - def.tagGap - w;
       by = c.y - h / 2;
     }
     fill(255, 235);
@@ -751,11 +760,7 @@ class Results {
   }
 
   String valueText(Component comp) {
-    if (comp.type.equals("Source")) {
-      if (comp.waveform.equals("DC")) return eng(comp.value, "V") + " DC";
-      return comp.waveform.replace(" (AC)", "") + " " + eng(comp.value, "V") + " " + eng(comp.frequency, "Hz");
-    }
-    return eng(comp.value, unitOf(comp.type));
+    return partValueText(comp);
   }
 
   //----- DC: a table of parts and a list of node voltages -----
@@ -781,7 +786,7 @@ class Results {
     listScroll = max(0, min(listScroll, items.size() - maxRows));
     float delivered = 0, absorbed = 0;
     for (ResultItem it : items) {
-      float p = it.v[0] * it.i[0];
+      float p = it.p[0];
       if (it.isSource) delivered += p;
       else absorbed += p;
     }
@@ -798,7 +803,7 @@ class Results {
       }
       float V = it.v[0];
       float I = it.i[0];
-      float P = V * I;
+      float P = it.p[0];
       noStroke();
       fill(20);
       textAlign(LEFT, CENTER);
@@ -1130,15 +1135,16 @@ class Results {
     Component c = it.comp;
     float V = valueAt(it.v);
     float I = valueAt(it.i);
-    float P = V * I;
+    float P = valueAt(it.p);
     String powerWord = it.isSource ? (P >= 0 ? "delivered" : "absorbed") : "absorbed";
     boolean tr = isTransient();
+    int rowsN = 3 + it.extras.length;//voltage, current, power, then the part's other values
     textSize(12);
     String title = it.name + " - " + partDef(c.type).name + " " + valueText(c);
     String sub = tr ? "at t = " + eng(t, "s", 4) : "DC operating point";
     float[] colW = {64, 96, 76, 76, 76};
     float w = tr ? 408 : max(220, textWidth(title) + 24);
-    float h = 48 + 3 * 18 + (tr ? 38 : 0);
+    float h = 48 + rowsN * 18 + (tr ? 38 : 0);
     float x = mouseX + 18;
     float y = mouseY + 18;
     if (x + w > width - 4) x = mouseX - w - 18;
@@ -1170,27 +1176,30 @@ class Results {
       ry += 18;
       textSize(12);
     }
-    String[] labels = {"Voltage", "Current", "Power"};
-    String[] values = {eng(V, "V"), eng(I, "A"), eng(abs(P), "W") + " " + powerWord};
-    for (int r = 0; r < 3; r++) {
+    for (int r = 0; r < rowsN; r++) {
+      //row r: 0 voltage, 1 current, 2 power, 3... extras
+      String label = r == 0 ? "Voltage" : r == 1 ? "Current" : r == 2 ? "Power" : it.extraLabels[r - 3];
+      float[] vals = r == 0 ? it.v : r == 1 ? it.i : r == 2 ? null : it.extras[r - 3];
+      String u = r == 0 ? "V" : r == 1 ? "A" : r == 2 ? "W" : (partDef(c.type).extraPins[r - 3].length == 2 ? "V" : "A");
+      String value = r == 2 ? eng(abs(P), "W") + " " + powerWord : eng(valueAt(vals), u);
       fill(110);
       textAlign(LEFT, TOP);
-      text(labels[r], x + 10, ry);
-      fill(r == 1 ? CURRENT_COLOR : color(20));
+      text(label, x + 10, ry);
+      fill(u.equals("A") ? CURRENT_COLOR : color(20));
       textAlign(RIGHT, TOP);
       if (tr) {
         float cx = x + 10 + colW[0];
-        text(r == 2 ? eng(P, "W") : values[r], cx + colW[1], ry);
+        text(r == 2 ? eng(P, "W") : value, cx + colW[1], ry);
         cx += colW[1];
-        if (r < 2) {
-          String u = r == 0 ? "V" : "A";
+        if (vals != null) {
+          float[] sv = r == 0 ? st[0] : r == 1 ? st[1] : calcStats(vals);
           fill(90);
-          text(eng(st[r][0], u), cx + colW[2], ry);
-          text(eng(st[r][1], u), cx + colW[2] + colW[3], ry);
-          text(eng(st[r][3], u), cx + colW[2] + colW[3] + colW[4], ry);
+          text(eng(sv[0], u), cx + colW[2], ry);
+          text(eng(sv[1], u), cx + colW[2] + colW[3], ry);
+          text(eng(sv[3], u), cx + colW[2] + colW[3] + colW[4], ry);
         }
       } else {
-        text(values[r], x + w - 10, ry);
+        text(value, x + w - 10, ry);
       }
       ry += 18;
     }

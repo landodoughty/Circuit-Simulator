@@ -118,7 +118,7 @@ void startSimulation() {
   d.addNumber("len", "How long to simulate", "s", lastMaxTime, "positive").example = "Examples: 5m, 0.02, 1";
   d.addNumber("dt", "Time step", "s", lastDt, "step").example = "Smaller steps are more accurate but slower";
   for (Component comp : c.components) {
-    if (!comp.beingPlaced && comp.type.equals("Source") && !comp.waveform.equals("DC")) d.fastest = max(d.fastest, comp.frequency);
+    if (!comp.beingPlaced && partDef(comp.type).wave && !comp.waveform.equals("DC")) d.fastest = max(d.fastest, comp.frequency);
   }
   openDialog(d);
 }
@@ -150,7 +150,7 @@ void dialogDone(Dialog d) {
 //main simulation function
 void runSimulation(float maxTime, float dt) {
   double[] solution = sim.solve(maxTime, dt);
-  if (solution.length==0) {
+  if (solution == null) {
     setStatus("Unable to simulate circuit");
     return;
   }
@@ -165,10 +165,23 @@ void runSimulation(float maxTime, float dt) {
     comp.voltages = new ArrayList<Float>();
     comp.currents = new ArrayList<Float>();
     comp.times = new ArrayList<Float>();
+    //power: every pin's voltage times the current into it, added up (what the part absorbs;
+    //sources show what they deliver)
+    comp.powers = new ArrayList<Float>();
+    comp.extras = new ArrayList<float[]>();
+    for (int e = 0; e < def.extraPins.length; e++) comp.extras.add(new float[N]);
     for (int k = 0; k < N; k++) {
       comp.voltages.add((float) (sim.pinVoltage(el, def.readV[0], k) - sim.pinVoltage(el, def.readV[1], k)));
       comp.currents.add((float) sim.pinCurrent(el, def.readI, k));
       comp.times.add((float) sim.timeList.get(k).doubleValue());
+      double p = 0;
+      for (int pin = 0; pin < el.nets.length; pin++) p += sim.pinVoltage(el, pin, k) * sim.pinCurrent(el, pin, k);
+      comp.powers.add((float) (def.delivers ? -p : p));
+      //more values for the hover card (a voltage between two pins, or the current into a pin)
+      for (int e = 0; e < def.extraPins.length; e++) {
+        int[] ep = def.extraPins[e];
+        comp.extras.get(e)[k] = (float) (ep.length == 2 ? sim.pinVoltage(el, ep[0], k) - sim.pinVoltage(el, ep[1], k) : sim.pinCurrent(el, ep[0], k));
+      }
     }
     if (sim.staticCircuit) {
       comp.voltage = comp.voltages.get(0);
@@ -252,8 +265,8 @@ void keyPressed() {
     zoomAt(canvasMidX(), height / 2, 1 / 1.25);
   } else if (key == '0') {
     resetView();
-  } else if (key >= '1' && key < '1' + PART_TYPES.length) {
-    //1-4 add a part, like the buttons in the side column
+  } else if (key >= '1' && key <= '9' && key < '1' + PART_TYPES.length) {
+    //1-9 add a part, like the tiles in the side column
     c.requestAdd(PART_TYPES[key - '1']);
   } else if (key == 's' || key == 'S') {
     requestSimulation();

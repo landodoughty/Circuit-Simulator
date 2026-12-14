@@ -145,6 +145,7 @@ class Simulator {
 
   // every element writes its entries, then the system is solved. Returns null if it can't be.
   solveStep(step) {
+    if (this.n === 0) return new Float64Array(0); // everything is ground: nothing to solve
     const s = new Stamper(this.n);
     for (const el of this.elements) el.stamp(s, step);
     const result = new GaussianElimination().doTheThing(s.A, s.b);
@@ -159,7 +160,7 @@ class Simulator {
   staticSolve() {
     const step = { t: 0, dt: 0, method: "dc", x: null };
     const result = this.solveStep(step);
-    if (!result) return [];
+    if (!result) return null;
     this.solution = result;
     // saved like a single time step, so results are read the same way
     this.flat = [];

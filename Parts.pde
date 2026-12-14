@@ -1,27 +1,37 @@
-//Everything about each kind of part in one place: its pins, size, symbol, names, the element it
-//becomes in the simulation (Elements.pde) and which of its values the results show.
+//Everything about each kind of part in one place: its pins, size, symbol, names, the settings its
+//dialog asks for, the element it becomes in the simulation (Elements.pde) and which of its values
+//the results show.
 //
 //Positions are in circuit units around the part's center, for a part that isn't rotated
 //(the grid is 10 units; pins must land on grid points). Pin 0 is the part's "first node".
 
 class PartDef {
-  String name;//shown on buttons, cards and dialogs
+  String name;//shown on cards and dialogs
+  String shortName;//shown on its add button
   String noun;
-  String sub;//what the add button says under the name
-  String prefix;//designator letter(s): R1, C2, V1...
+  String sub;//what the add button's tooltip says under the name
+  String prefix;//designator letter(s): R1, C2, V1... (null: not listed in the results)
   String unit;//unit of its value
   int[][] pins;//x, y of each pin
   int[] box;//half width and half height of the area that picks it up
+  int[] labelAt = {30, 30};//where its value label goes (in its rotated frame)
+  int tagGap = 30;//how far from its center the results tag goes
   //the voltage (from pin readV[0] to pin readV[1]) and current (into pin readI, flowing on to pin readITo)
   //that the results show for it
   int[] readV = {0, 1};
   int readI = 0;
   int readITo = 1;
+  //more values for its hover card: {a, b} is the voltage from pin a to pin b, {k} the current into pin k
+  String[] extraLabels = {};
+  int[][] extraPins = {};
   boolean delivers = false;//sources: their power is delivered, not absorbed
   boolean noValues = false;//nothing to type in when adding it
+  boolean wave = false;//has a waveform (DC, sine...)
+  boolean reactive = false;//capacitors and inductors: shown in the scope first
 
-  PartDef(String name, String noun, String sub, String prefix, String unit, int[][] pins, int[] box) {
+  PartDef(String name, String shortName, String noun, String sub, String prefix, String unit, int[][] pins, int[] box) {
     this.name = name;
+    this.shortName = shortName;
     this.noun = noun;
     this.sub = sub;
     this.prefix = prefix;
@@ -31,8 +41,11 @@ class PartDef {
   }
 }
 
-//the parts that get an add button, in order (keys 1, 2, 3...)
-String[] PART_TYPES = {"Source", "Resistor", "Capacitor", "Inductor"};
+//the parts that get an add button, in order (keys 1 to 9 for the first nine)
+String[] PART_TYPES = {"Source", "Resistor", "Capacitor", "Inductor", "Ground", "CurrentSource", "Switch", "Potentiometer"};
+
+String[] SWITCH_MODES = {"Closed", "Open", "Closes", "Opens"};
+String[] SWITCH_MODE_NAMES = {"Closed", "Open", "Closes at...", "Opens at..."};
 
 HashMap<String, PartDef> PARTS = makeParts();
 
@@ -41,14 +54,42 @@ HashMap<String, PartDef> makeParts() {
   int[][] twoPins = {{50, 0}, {-50, 0}};
   int[] twoBox = {40, 25};
 
-  PartDef d = new PartDef("Source", "source", "DC, sine, square and more", "V", "V", twoPins, twoBox);
+  PartDef d = new PartDef("Source", "Source", "source", "Voltage: DC, sine, square and more", "V", "V", twoPins, twoBox);
   //voltage is + side minus - side, and positive current flows out of the + side
   d.readV = new int[] {1, 0};
   d.delivers = true;
+  d.wave = true;
   m.put("Source", d);
-  m.put("Resistor", new PartDef("Resistor", "resistor", "resistance in ohms", "R", "Ω", twoPins, twoBox));
-  m.put("Capacitor", new PartDef("Capacitor", "capacitor", "capacitance in F, starting V", "C", "F", twoPins, twoBox));
-  m.put("Inductor", new PartDef("Inductor", "inductor", "inductance in H, starting A", "L", "H", twoPins, twoBox));
+
+  m.put("Resistor", new PartDef("Resistor", "Resistor", "resistor", "Resistance in ohms", "R", "Ω", twoPins, twoBox));
+
+  d = new PartDef("Capacitor", "Capacitor", "capacitor", "Capacitance in F, starting voltage", "C", "F", twoPins, twoBox);
+  d.reactive = true;
+  m.put("Capacitor", d);
+
+  d = new PartDef("Inductor", "Inductor", "inductor", "Inductance in H, starting current", "L", "H", twoPins, twoBox);
+  d.reactive = true;
+  m.put("Inductor", d);
+
+  d = new PartDef("Ground", "Ground", "ground", "Sets which net is 0 V", null, "", new int[][] {{0, -20}}, new int[] {16, 22});
+  d.noValues = true;
+  m.put("Ground", d);
+
+  d = new PartDef("Current source", "Current src", "current source", "Current: DC, sine, square and more", "I", "A", twoPins, new int[] {40, 28});
+  //voltage is the out side (pin 1) minus the in side, current flows out at pin 1 (where the arrow points)
+  d.readV = new int[] {1, 0};
+  d.delivers = true;
+  d.wave = true;
+  m.put("CurrentSource", d);
+
+  m.put("Switch", new PartDef("Switch", "Switch", "switch", "Open or closed, or flips at a time", "S", "", twoPins, twoBox));
+
+  d = new PartDef("Potentiometer", "Pot", "potentiometer", "Resistor with a wiper (3 pins)", "RV", "Ω", new int[][] {{50, 0}, {-50, 0}, {0, 40}}, new int[] {40, 35});
+  d.labelAt = new int[] {0, -30};//above it: the wiper is below
+  d.tagGap = 60;
+  d.extraLabels = new String[] {"Wiper voltage", "Wiper current"};
+  d.extraPins = new int[][] {{2, 1}, {2}};
+  m.put("Potentiometer", d);
   return m;
 }
 
@@ -69,6 +110,9 @@ Element makeElement(Component comp, int[] nets) {
   if (t.equals("Source")) return new VoltageSourceElement(comp, nets, comp.waveform, comp.value, comp.frequency, comp.offset);
   if (t.equals("Capacitor")) return new CapacitorElement(comp, nets, comp.value, comp.startingValue);
   if (t.equals("Inductor")) return new InductorElement(comp, nets, comp.value, comp.startingValue);
+  if (t.equals("CurrentSource")) return new CurrentSourceElement(comp, nets, comp.waveform, comp.value, comp.frequency, comp.offset);
+  if (t.equals("Switch")) return new SwitchElement(comp, nets, comp.switchMode, comp.switchTime);
+  if (t.equals("Potentiometer")) return new PotentiometerElement(comp, nets, comp.value, comp.position);
   return null;
 }
 
@@ -80,6 +124,139 @@ PVector rotatePin(float px, float py, float x, float y, int rotation) {
   if (r == 270) return new PVector(x + py, y - px);
   return new PVector(x + px, y + py);
 }
+
+//----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+//dialogs and labels
+
+//one dialog with all of a part's settings; comp is the part being edited, or null for a new one
+void openPartDialog(String type, Component comp) {
+  PartDef def = partDef(type);
+  String name = comp != null && comp.designator != null && comp.designator.length() > 0 ? comp.designator + " (" + def.noun + ")" : def.noun;
+  Dialog d = new Dialog(comp == null ? "add" : "edit", comp == null ? "Add " + withArticle(def.noun) : "Edit " + name, comp == null ? "Add" : "Save");
+  d.partType = type;
+  d.target = comp;
+  if (comp == null) d.hint = "Then click to place it   R rotates";
+  if (def.wave) {
+    boolean voltage = type.equals("Source");
+    String unit = voltage ? "V" : "A";
+    boolean wasWave = comp != null && !comp.waveform.equals("DC");
+    int pick = 0;
+    if (comp != null) {
+      for (int i = 0; i < WAVEFORMS.length; i++) if (WAVEFORMS[i].equals(comp.waveform)) pick = i;
+    }
+    d.addChoice("wave", "Type", WAVE_NAMES, pick);
+    DialogField v = d.addNumber("value", voltage ? "Voltage" : "Current", unit, comp == null ? "" : siText(comp.value), null);
+    v.altLabel = voltage ? "Amplitude (peak voltage)" : "Amplitude (peak current)";
+    v.example = voltage ? "Examples: 5, 12, -3.3, 500m" : "Examples: 10m, 1, -500u";
+    DialogField fr = d.addNumber("frequency", "Frequency", "Hz", wasWave ? siText(comp.frequency) : "", "positive");
+    fr.showWith("wave", 1);
+    fr.example = "Examples: 60, 1k, 2.5M";
+    DialogField off = d.addNumber("offset", "DC offset (added to the wave)", unit, wasWave ? siText(comp.offset) : "0", null);
+    off.showWith("wave", 1);
+    openDialog(d);
+    if (comp != null) d.focus = 1;//editing starts on the value, a new source starts by picking its type
+    return;
+  }
+  if (type.equals("Switch")) {
+    int pick = 0;
+    if (comp != null) {
+      for (int i = 0; i < SWITCH_MODES.length; i++) if (SWITCH_MODES[i].equals(comp.switchMode)) pick = i;
+    }
+    d.addChoice("mode", "Switch", SWITCH_MODE_NAMES, pick);
+    DialogField tf = d.addNumber("time", "When", "s", siText(comp == null ? 0 : comp.switchTime), "nonnegative");
+    tf.showWith("mode", 2);
+    tf.example = "Time from the start of the simulation, e.g. 1m";
+    openDialog(d);
+    return;
+  }
+  if (type.equals("Potentiometer")) {
+    d.addNumber("value", "Resistance (end to end)", "Ω", comp == null ? "" : siText(comp.value), "positive").example = "Examples: 10k, 100k, 1M";
+    d.addNumber("position", "Wiper position", "%", siText((comp == null ? 0.5 : comp.position) * 100), "percent").example = "The wiper's arrow on the symbol moves to show it";
+    openDialog(d);
+    return;
+  }
+  String quantity = type.equals("Resistor") ? "Resistance" : type.equals("Capacitor") ? "Capacitance" : "Inductance";
+  String example = type.equals("Resistor") ? "Examples: 100, 4.7k, 1M" : type.equals("Capacitor") ? "Examples: 10u, 100n, 2.2m" : "Examples: 1m, 10u, 2.5";
+  d.addNumber("value", quantity, unitOf(type), comp == null ? "" : siText(comp.value), "positive").example = example;
+  if (def.reactive) {
+    boolean cap = type.equals("Capacitor");
+    d.addNumber("start", cap ? "Starting voltage" : "Starting current", cap ? "V" : "A", comp == null ? "0" : siText(comp.startingValue), null).example = "Usually 0";
+  }
+  openDialog(d);
+}
+
+//copy what was typed in a part dialog onto a component
+void applyPartValues(Component comp, Dialog d) {
+  PartDef def = partDef(comp.type);
+  if (def.wave) {
+    comp.waveform = WAVEFORMS[d.field("wave").pick];
+    comp.value = d.value("value");
+    boolean dc = comp.waveform.equals("DC");
+    comp.frequency = dc ? 0 : d.value("frequency");
+    comp.offset = dc ? 0 : d.value("offset");
+  } else if (comp.type.equals("Switch")) {
+    comp.switchMode = SWITCH_MODES[d.field("mode").pick];
+    boolean timed = comp.switchMode.equals("Closes") || comp.switchMode.equals("Opens");
+    comp.switchTime = timed ? d.value("time") : 0;
+  } else if (comp.type.equals("Potentiometer")) {
+    comp.value = d.value("value");
+    comp.position = d.value("position") / 100;
+  } else {
+    comp.value = d.value("value");
+    comp.startingValue = d.field("start") == null ? 0 : d.value("start");
+  }
+}
+
+//text drawn next to a part on the circuit (null: none)
+String partLabel(Component c) {
+  String t = c.type;
+  if (partDef(t).noValues) return null;
+  if (partDef(t).wave) {
+    String unit = unitOf(t);
+    if (c.waveform.equals("DC")) return c.formatValue(c.value, 1) + unit;
+    String s = c.formatValue(c.value, 1) + unit + "pk " + c.formatValue(c.frequency, 1) + "Hz";
+    if (c.offset != 0) s += "\n" + (c.offset > 0 ? "+" : "") + c.formatValue(c.offset, 1) + unit + " offset";
+    return s;
+  }
+  if (t.equals("Switch")) {
+    if (c.switchMode.equals("Closes")) return "closes at " + c.formatValue(c.switchTime, 1) + "s";
+    if (c.switchMode.equals("Opens")) return "opens at " + c.formatValue(c.switchTime, 1) + "s";
+    return c.switchMode.toLowerCase();
+  }
+  if (t.equals("Potentiometer")) return c.formatValue(c.value, 1) + "Ω " + round(c.position * 100) + "%";
+  if (t.equals("Capacitor")) return c.formatValue(c.value, 1) + "f";
+  return c.formatValue(c.value, 1) + unitOf(t);
+}
+
+//a long label goes under the part (or right of it when it is vertical)
+boolean longLabel(Component c) {
+  return partDef(c.type).wave && !c.waveform.equals("DC");
+}
+
+//a part's settings in the results list
+String partValueText(Component c) {
+  String t = c.type;
+  if (partDef(t).wave) {
+    String unit = unitOf(t);
+    if (c.waveform.equals("DC")) return eng(c.value, unit) + " DC";
+    return c.waveform.replace(" (AC)", "") + " " + eng(c.value, unit) + " " + eng(c.frequency, "Hz");
+  }
+  if (t.equals("Switch")) {
+    if (c.switchMode.equals("Closes") || c.switchMode.equals("Opens")) return c.switchMode.toLowerCase() + " at " + eng(c.switchTime, "s");
+    return c.switchMode.toLowerCase();
+  }
+  if (t.equals("Potentiometer")) return eng(c.value, "Ω") + " at " + round(c.position * 100) + "%";
+  return eng(c.value, unitOf(t));
+}
+
+//is a switch closed at the time the circuit is showing (the results' time, or the start)
+boolean switchShownClosed(Component c) {
+  double t = results != null && results.active() && results.isTransient() ? results.t : 0;
+  return switchClosedAt(c.switchMode, c.switchTime, t);
+}
+
+//----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+//symbols
 
 //the symbol of a part, drawn around (0, 0) in the part's rotated frame
 void drawSymbol(Component c) {
@@ -106,14 +283,7 @@ void drawSymbol(Component c) {
     line(-20, -25, -10, -25);
     line(-15, -20, -15, -30);
   } else if (t.equals("Resistor")) {
-    int h = 12;
-    line(-50, 0, -24, 0);
-    line(50, 0, 24, 0);
-    for (int i = -24; i < 24; i += 12) {
-      line(i, 0, i + 3, h);
-      line(i + 9, -h, i + 3, h);
-      line(i + 9, -h, i + 12, 0);
-    }
+    drawZigzag();
   } else if (t.equals("Capacitor")) {
     line(-50, 0, -5, 0);
     line(50, 0, 5, 0);
@@ -125,6 +295,56 @@ void drawSymbol(Component c) {
     for (int i = -30; i < 30; i += 15) {
       arc(-i - 7.5, 0, 15, 30, 0, PI);
     }
+  } else if (t.equals("Ground")) {
+    line(0, -20, 0, 0);
+    line(-15, 0, 15, 0);
+    line(-9, 6, 9, 6);
+    line(-3, 12, 3, 12);
+  } else if (t.equals("CurrentSource")) {
+    line(-50, 0, -25, 0);
+    line(50, 0, 25, 0);
+    circle(0, 0, 50);
+    //arrow toward pin 1 (the way the current goes)
+    int y = c.waveform.equals("DC") ? 0 : 6;
+    line(13, y, -13, y);
+    line(-13, y, -5, y - 6);
+    line(-13, y, -5, y + 6);
+    if (!c.waveform.equals("DC")) {
+      pushMatrix();
+      translate(0, -9);
+      rotate(radians(-c.rotation));
+      scale(0.5);
+      drawWaveGlyph(c.waveform);
+      popMatrix();
+    }
+  } else if (t.equals("Switch")) {
+    line(-50, 0, -20, 0);
+    line(50, 0, 20, 0);
+    circle(-20, 0, 6);
+    circle(20, 0, 6);
+    if (switchShownClosed(c)) line(-18, -2, 20, -4);
+    else line(-18, -2, 14, -20);
+  } else if (t.equals("Potentiometer")) {
+    drawZigzag();
+    //wiper: from its pin up to an arrow touching the resistor where it is set
+    float x = -24 + 48 * c.position;
+    line(0, 40, 0, 30);
+    line(0, 30, x, 30);
+    line(x, 30, x, 15);
+    line(x, 15, x - 4, 22);
+    line(x, 15, x + 4, 22);
+  }
+}
+
+//resistor zigzag between two pins 100 apart
+void drawZigzag() {
+  int h = 12;
+  line(-50, 0, -24, 0);
+  line(50, 0, 24, 0);
+  for (int i = -24; i < 24; i += 12) {
+    line(i, 0, i + 3, h);
+    line(i + 9, -h, i + 3, h);
+    line(i + 9, -h, i + 12, 0);
   }
 }
 

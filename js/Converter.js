@@ -7,11 +7,19 @@ class Converter {
     this.connections = []; // array of nets, each an array of CircuitNodes
   }
 
-  // move the net containing a battery's first terminal to index 0 so it becomes ground
+  // choose ground (net A, 0 V): every net with a ground symbol on it, joined into one.
+  // With no ground symbol, the net on a source's - side (its first pin) becomes ground.
   fix() {
+    const grounds = this.circ.components.filter((c) => !c.beingPlaced && c.type === "Ground");
+    if (grounds.length > 0) {
+      const grounded = this.connections.filter((net) => grounds.some((gnd) => net.includes(gnd.pins[0])));
+      const others = this.connections.filter((net) => !grounded.includes(net));
+      this.connections = [[].concat(...grounded), ...others];
+      return;
+    }
     for (let j = 0; j < this.connections.length; j++) {
       for (const comp of this.circ.components) {
-        if (comp.type === "Source" && this.connections[j].includes(comp.node1)) {
+        if (!comp.beingPlaced && comp.def.delivers && this.connections[j].includes(comp.pins[0])) {
           const temp = this.connections[j];
           this.connections[j] = this.connections[0];
           this.connections[0] = temp;
@@ -32,9 +40,9 @@ class Converter {
       }
     }
 
-    const g = new Graph(this.connections.length);
-
     this.fix();
+
+    const g = new Graph(this.connections.length);
 
     // every node (not just the ones at parts) remembers its net, used to color wires by voltage
     this.connections.forEach((net, i) => net.forEach((node) => (node.netIndex = i)));

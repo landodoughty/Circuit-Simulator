@@ -319,6 +319,120 @@ class InductorElement extends Element {
 }
 
 //----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+//current source: pushes its current through itself from pin 0 to pin 1, so it comes out at pin 1
+
+class CurrentSourceElement extends Element {
+  String waveform;
+  double value, frequency, offset;
+
+  CurrentSourceElement(Component comp, int[] nets, String waveform, double value, double frequency, double offset) {
+    super(comp, nets);
+    this.waveform = waveform;
+    this.value = value;
+    this.frequency = frequency;
+    this.offset = offset;
+  }
+
+  boolean dynamic() {
+    return !waveform.equals("DC");
+  }
+
+  double valueAt(double t) {
+    return waveValue(waveform, value, frequency, offset, t);
+  }
+
+  boolean jumpsBetween(double t0, double t1) {
+    return waveJumps(waveform, frequency, t0, t1);
+  }
+
+  void stamp(Stamper s, Step step) {
+    s.current(rows[0], rows[1], valueAt(step.t));
+  }
+
+  double[] pinCurrents(double[] x, Step step) {
+    double i = valueAt(step.t);
+    return new double[] {i, -i};
+  }
+}
+
+//----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+//switch: its current is an extra unknown. Closed, the row says V1 - V2 = 0 (a perfect wire);
+//open, it says the current is 0. mode is "Closed", "Open", "Closes" or "Opens" (at time).
+
+class SwitchElement extends Element {
+  String mode;
+  double time;
+
+  SwitchElement(Component comp, int[] nets, String mode, double time) {
+    super(comp, nets);
+    this.mode = mode;
+    this.time = time;
+  }
+
+  int extraRows() {
+    return 1;
+  }
+
+  boolean dynamic() {
+    return mode.equals("Closes") || mode.equals("Opens");
+  }
+
+  boolean jumpsBetween(double t0, double t1) {
+    return dynamic() && t0 < time && time <= t1;
+  }
+
+  void stamp(Stamper s, Step step) {
+    int r1 = rows[0], r2 = rows[1];
+    s.branchCurrent(r1, r2, branch);
+    if (switchClosedAt(mode, time, step.t)) {
+      s.add(branch, r1, 1);
+      s.add(branch, r2, -1);
+    } else {
+      s.add(branch, branch, 1);
+    }
+  }
+
+  double[] pinCurrents(double[] x, Step step) {
+    double i = x[branch];
+    return new double[] {i, -i};
+  }
+}
+
+//is a switch closed at time t (a switch that changes does so at time "at")
+boolean switchClosedAt(String mode, double at, double t) {
+  if (mode.equals("Closes")) return t >= at;
+  if (mode.equals("Opens")) return t < at;
+  return mode.equals("Closed");
+}
+
+//----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+//potentiometer: a resistor with a wiper (pin 2). position 0..1 is how far the wiper is from pin 1
+//toward pin 0, so the resistance from pin 1 to the wiper is position * R
+
+class PotentiometerElement extends Element {
+  double r0, r1;
+
+  PotentiometerElement(Component comp, int[] nets, double ohms, double position) {
+    super(comp, nets);
+    //never exactly 0 ohms (that would be an infinite conductance)
+    r0 = Math.max(ohms * (1 - position), 1e-3);//pin 0 to wiper
+    r1 = Math.max(ohms * position, 1e-3);//wiper to pin 1
+  }
+
+  void stamp(Stamper s, Step step) {
+    s.conductance(rows[0], rows[2], 1 / r0);
+    s.conductance(rows[2], rows[1], 1 / r1);
+  }
+
+  double[] pinCurrents(double[] x, Step step) {
+    double vw = pinVoltage(x, 2);
+    double i0 = (pinVoltage(x, 0) - vw) / r0;
+    double i1 = (pinVoltage(x, 1) - vw) / r1;
+    return new double[] {i0, i1, -i0 - i1};
+  }
+}
+
+//----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 //source waveforms
 
 String[] WAVEFORMS = {"DC", "Sine (AC)", "Square", "Triangle", "Sawtooth"};

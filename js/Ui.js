@@ -131,11 +131,17 @@ class Sidebar {
     let y = UI_HEADER_H + 14;
     L.addLabelY = y;
     y += 12;
-    for (const type of COMPONENT_TYPES) {
-      L.parts.push({ type, x: 10, y, w: W - 20, h: 42 });
-      y += 48;
-    }
-    y += 4;
+    // a grid of tiles, three across
+    const cols = 3;
+    const gap = 6;
+    const tw = Math.floor((W - 20 - gap * (cols - 1)) / cols);
+    const th = 50;
+    COMPONENT_TYPES.forEach((type, i) => {
+      const col = i % cols;
+      const row = Math.floor(i / cols);
+      L.parts.push({ type, index: i, x: 10 + col * (tw + gap), y: y + row * (th + gap), w: tw, h: th });
+    });
+    y += Math.ceil(COMPONENT_TYPES.length / cols) * (th + gap) + 4;
     L.simulate = { x: 10, y, w: W - 20, h: 36 };
     y += 36;
     L.simNoteY = y + 12;
@@ -309,6 +315,7 @@ class Sidebar {
     textSize(13);
     textAlign(CENTER, CENTER);
     text("Reset circuit", r.x + r.w / 2, r.y + r.h / 2);
+    this.drawPartTip(L);
     pop();
   }
 
@@ -322,7 +329,7 @@ class Sidebar {
     textStyle(NORMAL);
   }
 
-  // add-a-part button: picture of the part, its name, what it asks for and its key
+  // add-a-part tile: picture of the part, its short name and its key (1 to 9)
   drawPart(r, i) {
     const placing = circuit.placing && circuit.placing.type === r.type;
     const over = inRect(mouseX, mouseY, r) && !activePopup;
@@ -330,21 +337,68 @@ class Sidebar {
     strokeWeight(placing ? 1.5 : 1);
     fill(placing ? color(228, 238, 252) : over ? (mouseIsPressed ? color(215, 230, 250) : color(240, 246, 254)) : 255);
     rect(r.x, r.y, r.w, r.h, 6);
-    // picture
+    // picture, scaled to fit the top of the tile
+    const def = PARTS[r.type];
+    const span = Math.max(...def.pins.map(([px, py]) => Math.max(Math.abs(px), Math.abs(py))), def.box[0], def.box[1]);
     push();
-    translate(r.x + 28, r.y + r.h / 2);
-    scale(0.4);
+    translate(r.x + r.w / 2, r.y + 19);
+    scale(Math.min(0.3, 13 / def.box[1], 26 / span));
     this.samples[r.type].drawComponent(placing || over);
     pop();
     noStroke();
+    fill(30);
+    textSize(10.5);
+    textAlign(CENTER, CENTER);
+    text(def.short || def.name, r.x + r.w / 2, r.y + r.h - 10);
+    if (i < 9) {
+      fill(150);
+      textSize(9);
+      textAlign(RIGHT, TOP);
+      text(String(i + 1), r.x + r.w - 4, r.y + 3);
+    }
+  }
+
+  // name and description of the part tile under the mouse, beside the column
+  drawPartTip(L) {
+    if (activePopup) return;
+    const r = L.parts.find((p) => inRect(mouseX, mouseY, p));
+    if (!r) return;
+    const def = PARTS[r.type];
+    const keyText = r.index < 9 ? `key ${r.index + 1}` : "";
+    push();
+    textSize(13);
+    textStyle(BOLD);
+    const w1 = textWidth(def.name) + (keyText ? 60 : 0);
+    textStyle(NORMAL);
+    textSize(11);
+    const w = Math.max(w1, textWidth(def.sub)) + 20;
+    const x = SIDEBAR_W + 6;
+    const y = r.y + r.h / 2 - 22;
+    drawingContext.shadowColor = "rgba(0,0,0,0.18)";
+    drawingContext.shadowBlur = 8;
+    fill(255);
+    stroke(190);
+    strokeWeight(1);
+    rect(x, y, w, 44, 6);
+    drawingContext.shadowBlur = 0;
+    noStroke();
     fill(20);
     textSize(13);
+    textStyle(BOLD);
     textAlign(LEFT, CENTER);
-    text(PARTS[r.type].name, r.x + 56, r.y + 14);
-    fill(120);
-    textSize(10.5);
-    text(PARTS[r.type].sub, r.x + 56, r.y + 29);
-    keyBadge(String(i + 1), r.x + r.w - 8, r.y + 14);
+    text(def.name, x + 10, y + 14);
+    textStyle(NORMAL);
+    if (keyText) {
+      fill(140);
+      textSize(11);
+      textAlign(RIGHT, CENTER);
+      text(keyText, x + w - 10, y + 14);
+    }
+    fill(110);
+    textSize(11);
+    textAlign(LEFT, CENTER);
+    text(def.sub, x + 10, y + 31);
+    pop();
   }
 
   // returns true if the press was on the side column (so the circuit should ignore it)
@@ -583,9 +637,10 @@ class Dialog {
         const n = f.options.length;
         const gap = 6;
         const sw = (W - 28 - gap * (n - 1)) / n;
-        row.box = { x: x + 14, y: yy, w: W - 28, h: 50 };
-        row.segs = f.options.map((_, k) => ({ x: x + 14 + k * (sw + gap), y: yy, w: sw, h: 50 }));
-        yy += 50 + 14;
+        const sh = f.glyph ? 50 : 32; // choices with pictures are taller
+        row.box = { x: x + 14, y: yy, w: W - 28, h: sh };
+        row.segs = f.options.map((_, k) => ({ x: x + 14 + k * (sw + gap), y: yy, w: sw, h: sh }));
+        yy += sh + 14;
       } else {
         row.box = { x: x + 14, y: yy, w: W - 28, h: 30 };
         yy += 30;
@@ -801,7 +856,7 @@ class Dialog {
       fill(on ? 20 : 70);
       textSize(11);
       textAlign(CENTER, CENTER);
-      text(`${k + 1} ${f.options[k]}`, s.x + s.w / 2, s.y + 38);
+      text(`${k + 1} ${f.options[k]}`, s.x + s.w / 2, pts ? s.y + 38 : s.y + s.h / 2);
     });
   }
 }

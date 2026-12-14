@@ -57,7 +57,7 @@ class Simulator {
     //A very short first step finds every other voltage and current at that instant.
     Step step = new Step(0, dt * 1e-6, "be", null);
     double[] result = solveStep(step);
-    if (result == null) return new double[0];
+    if (result == null) return null;
     resultList.add(save(result, step));
     for (Element el : elements) el.accept(result, step);
     timeList.add((double) 0);
@@ -84,7 +84,7 @@ class Simulator {
       step = new Step(t1, dt, k == 0 || jump || lastJump ? "be" : "trap", result);
       lastJump = jump;
       result = solveStep(step);
-      if (result == null) return new double[0];
+      if (result == null) return null;
       k++;
       currentTime = t1;
       iterations++;
@@ -149,6 +149,7 @@ class Simulator {
 
   //every element writes its entries, then the system is solved. Returns null if it can't be.
   double[] solveStep(Step step) {
+    if (n == 0) return new double[0];//everything is ground: nothing to solve
     Stamper s = new Stamper(n);
     for (Element el : elements) el.stamp(s, step);
     double[] result = new GaussianElimination().doTheThing(s.A, s.b);
@@ -163,7 +164,7 @@ class Simulator {
   double[] staticSolve() {
     Step step = new Step(0, 0, "dc", null);
     double[] result = solveStep(step);
-    if (result == null) return new double[0];
+    if (result == null) return null;
     solution = result;
     //saved like a single time step, so results are read the same way
     resultList = new ArrayList<double[]>();

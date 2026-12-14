@@ -180,11 +180,15 @@ class Sidebar {
     float y = UI_HEADER_H + 14;
     addLabelY = y;
     y += 12;
+    //a grid of tiles, three across
+    int cols = 3;
+    float gap = 6;
+    float tw = floor((W - 20 - gap * (cols - 1)) / cols);
+    float th = 50;
     for (int i = 0; i < PART_TYPES.length; i++) {
-      partRects[i] = new float[] {10, y, W - 20, 42};
-      y += 48;
+      partRects[i] = new float[] {10 + (i % cols) * (tw + gap), y + (i / cols) * (th + gap), tw, th};
     }
-    y += 4;
+    y += ceil(PART_TYPES.length / (float) cols) * (th + gap) + 4;
     simRect = new float[] {10, y, W - 20, 36};
     y += 36;
     simNoteY = y + 12;
@@ -232,7 +236,7 @@ class Sidebar {
     if (dialog != null) return new String[] {"CONTROLS", "", "Tab", "next box", "Enter", "OK", "Esc", "cancel"};
     Component placing = c.placingComponent();
     if (placing != null) {
-      String noun = placing.type.toLowerCase();
+      String noun = partDef(placing.type).noun;
       return new String[] {"Placing " + withArticle(noun), "1", "Click", "put it down", "R", "rotate", "Esc", "cancel"};
     }
     if (c.movingComp != null) return new String[] {"Moving a part", "1", "Click", "drop it here", "R", "rotate", "Esc", "put it back"};
@@ -357,9 +361,46 @@ class Sidebar {
     textSize(13);
     textAlign(CENTER, CENTER);
     text("Reset circuit", r[0] + r[2] / 2, r[1] + r[3] / 2 - 1);
+    drawPartTip();
     strokeWeight(2);
     stroke(0);
     noFill();
+  }
+
+  //name and description of the part tile under the mouse, beside the column
+  void drawPartTip() {
+    if (dialog != null) return;
+    for (int i = 0; i < PART_TYPES.length; i++) {
+      float[] r = partRects[i];
+      if (!inRect(mouseX, mouseY, r)) continue;
+      PartDef def = partDef(PART_TYPES[i]);
+      String keyText = i < 9 ? "key " + (i + 1) : "";
+      textSize(13);
+      float w1 = textWidth(def.name) + (keyText.length() > 0 ? 60 : 0);
+      textSize(11);
+      float w = max(w1, textWidth(def.sub)) + 20;
+      float x = SIDEBAR_W + 6;
+      float y = r[1] + r[3] / 2 - 22;
+      fill(255);
+      stroke(190);
+      strokeWeight(1);
+      rect(x, y, w, 44, 6);
+      noStroke();
+      fill(20);
+      textSize(13);
+      textAlign(LEFT, CENTER);
+      text(def.name, x + 10, y + 13);
+      if (keyText.length() > 0) {
+        fill(140);
+        textSize(11);
+        textAlign(RIGHT, CENTER);
+        text(keyText, x + w - 10, y + 13);
+      }
+      fill(110);
+      textSize(11);
+      textAlign(LEFT, CENTER);
+      text(def.sub, x + 10, y + 30);
+    }
   }
 
   void sectionLabel(String label, float y) {
@@ -380,25 +421,31 @@ class Sidebar {
     strokeWeight(isPlacing ? 1.5 : 1);
     fill(isPlacing ? color(228, 238, 252) : over ? (mousePressed ? color(215, 230, 250) : color(240, 246, 254)) : color(255));
     rect(r[0], r[1], r[2], r[3], 6);
-    //picture (parts draw themselves shifted by the pan, so undo that)
+    //picture, scaled to fit the top of the tile (parts draw themselves shifted by the pan, so undo that)
+    PartDef def = partDef(PART_TYPES[i]);
+    float span = max(def.box[0], def.box[1]);
+    for (int[] p : def.pins) span = max(span, max(abs(p[0]), abs(p[1])));
+    float s = min(0.3, min(13.0 / def.box[1], 26 / span));
     pushMatrix();
-    translate(r[0] + 28, r[1] + r[3] / 2);
-    scale(0.4);
+    translate(r[0] + r[2] / 2, r[1] + 19);
+    scale(s);
     translate(-accumX, -accumY);
     stroke(isPlacing || over ? highlightColor : color(0));
-    strokeWeight(2.5);
+    strokeWeight(2.5 * 0.4 / s);
     noFill();
     samples[i].drawComponent();
     popMatrix();
     noStroke();
-    fill(20);
-    textSize(13);
-    textAlign(LEFT, CENTER);
-    text(partDef(PART_TYPES[i]).name, r[0] + 56, r[1] + 13);
-    fill(120);
+    fill(30);
     textSize(10.5);
-    text(partDef(PART_TYPES[i]).sub, r[0] + 56, r[1] + 28);
-    keyBadge(str(i + 1), r[0] + r[2] - 8, r[1] + 14, false);
+    textAlign(CENTER, CENTER);
+    text(def.shortName, r[0] + r[2] / 2, r[1] + r[3] - 11);
+    if (i < 9) {
+      fill(150);
+      textSize(9);
+      textAlign(RIGHT, TOP);
+      text(str(i + 1), r[0] + r[2] - 4, r[1] + 2);
+    }
   }
 
   //returns true if the press was on the side column (so the circuit should ignore it)
@@ -449,11 +496,17 @@ class DialogField {
   String unit = "";
   String text = "";
   String example = "Examples: 4.7k, 10u, 2.2n, 1e-3";
-  String check;//"positive", "step" or "time" (see Dialog.errorOf), or null
+  String check;//"positive", "nonnegative", "percent", "step" or "time" (see Dialog.errorOf), or null
   boolean choice = false;
-  boolean waveOnly = false;//only shown when a wave type other than DC is picked
+  String showKey;//only shown when the choice with this key...
+  int showFrom = 0;//...has this option or one after it picked
   String[] options;
   int pick = 0;
+
+  void showWith(String key, int from) {
+    showKey = key;
+    showFrom = from;
+  }
   //where it goes on the screen
   float labelY, noteY;
   float[] box;
@@ -521,7 +574,9 @@ class Dialog {
   }
 
   boolean visible(DialogField f) {
-    return !f.waveOnly || wavePicked();
+    if (f.showKey == null) return true;
+    DialogField ch = field(f.showKey);
+    return ch != null && ch.pick >= f.showFrom;
   }
 
   int visibleCount() {
@@ -548,6 +603,8 @@ class Dialog {
     if (Float.isNaN(v) || Float.isInfinite(v)) return "Not a number (examples: 4.7k, 10u, 1e-3)";
     if (f.check == null) return null;
     if (f.check.equals("positive") && !(v > 0)) return "Must be more than 0";
+    if (f.check.equals("nonnegative") && !(v >= 0)) return "Can't be before the start";
+    if (f.check.equals("percent") && !(v >= 0 && v <= 100)) return "Between 0 and 100";
     if (f.check.equals("step")) {
       if (!(v > 0)) return "Must be more than 0";
       float len = value("len");
@@ -673,12 +730,13 @@ class Dialog {
       }
       return s.length() > 0 ? s : null;
     }
-    if ("Source".equals(partType) && wavePicked()) {
+    if (partType != null && partDef(partType).wave && wavePicked()) {
+      String unit = unitOf(partType);
       float f = value("frequency");
       float a = abs(value("value"));
       float off = value("offset");
       if (!(f > 0) || Float.isNaN(a) || Float.isNaN(off)) return null;
-      return "One cycle every " + engShort(1.0 / f, "s") + ", goes from " + engTrim(off - a, "V") + " to " + engTrim(off + a, "V");
+      return "One cycle every " + engShort(1.0 / f, "s") + ", goes from " + engTrim(off - a, unit) + " to " + engTrim(off + a, unit);
     }
     return null;
   }
@@ -701,10 +759,11 @@ class Dialog {
         int n = f.options.length;
         float gap = 6;
         float sw = (w - 28 - gap * (n - 1)) / n;
-        f.box = new float[] {x + 14, yy, w - 28, 50};
+        float sh = f.key.equals("wave") ? 50 : 32;//choices with pictures are taller
+        f.box = new float[] {x + 14, yy, w - 28, sh};
         f.segs = new float[n][];
-        for (int k = 0; k < n; k++) f.segs[k] = new float[] {x + 14 + k * (sw + gap), yy, sw, 50};
-        yy += 50 + 14;
+        for (int k = 0; k < n; k++) f.segs[k] = new float[] {x + 14 + k * (sw + gap), yy, sw, sh};
+        yy += sh + 14;
       } else {
         f.box = new float[] {x + 14, yy, w - 28, 30};
         yy += 30;
@@ -904,21 +963,24 @@ class Dialog {
       strokeWeight(on ? (focused ? 2 : 1.5) : 1);
       fill(on ? color(228, 238, 252) : (over ? color(246) : color(255)));
       rect(s[0], s[1], s[2], s[3], 6);
-      //little picture of the wave
-      pushMatrix();
-      translate(s[0] + s[2] / 2, s[1] + 18);
-      stroke(on ? highlightColor : color(70));
-      strokeWeight(1.5);
-      noFill();
-      beginShape();
-      for (float[] p : wavePoints(k)) vertex(p[0] * 0.85, p[1] * 0.85);
-      endShape();
-      popMatrix();
+      boolean pictures = f.key.equals("wave");
+      if (pictures) {
+        //little picture of the wave
+        pushMatrix();
+        translate(s[0] + s[2] / 2, s[1] + 18);
+        stroke(on ? highlightColor : color(70));
+        strokeWeight(1.5);
+        noFill();
+        beginShape();
+        for (float[] p : wavePoints(k)) vertex(p[0] * 0.85, p[1] * 0.85);
+        endShape();
+        popMatrix();
+      }
       noStroke();
       fill(on ? 20 : 70);
       textSize(11);
       textAlign(CENTER, CENTER);
-      text((k + 1) + " " + f.options[k], s[0] + s[2] / 2, s[1] + 37);
+      text((k + 1) + " " + f.options[k], s[0] + s[2] / 2, s[1] + (pictures ? 37 : s[3] / 2 - 1));
     }
   }
 }

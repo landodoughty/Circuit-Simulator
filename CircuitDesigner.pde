@@ -84,7 +84,9 @@ class Circuit {
   void requestAdd(String type) {
     if (dialog != null) return;
     finishEditing();
-    openPartDialog(type, null);
+    //a part with nothing to ask (ground) follows the mouse straight away
+    if (partDef(type).noValues) components.add(new Component(0, type));
+    else openPartDialog(type, null);
   }
 
   //ask before clearing everything (Cancel has focus so Enter doesn't clear by accident)
@@ -105,54 +107,9 @@ class Circuit {
     openDialog(d);
   }
 
-  //one dialog with all of a part's settings; comp is the part being edited, or null for a new one
-  void openPartDialog(String type, Component comp) {
-    String noun = type.toLowerCase();
-    Dialog d = new Dialog(comp == null ? "add" : "edit", comp == null ? "Add " + withArticle(noun) : "Edit " + noun, comp == null ? "Add" : "Save");
-    d.partType = type;
-    d.target = comp;
-    if (comp == null) d.hint = "Then click to place it   R rotates";
-    if (type.equals("Source")) {
-      boolean wasWave = comp != null && !comp.waveform.equals("DC");
-      int pick = 0;
-      if (comp != null) {
-        for (int i = 0; i < WAVEFORMS.length; i++) if (WAVEFORMS[i].equals(comp.waveform)) pick = i;
-      }
-      d.addChoice("wave", "Type", WAVE_NAMES, pick);
-      DialogField v = d.addNumber("value", "Voltage", "V", comp == null ? "" : siText(comp.value), null);
-      v.altLabel = "Amplitude (peak voltage)";
-      v.example = "Examples: 5, 12, -3.3, 500m";
-      DialogField fr = d.addNumber("frequency", "Frequency", "Hz", wasWave ? siText(comp.frequency) : "", "positive");
-      fr.waveOnly = true;
-      fr.example = "Examples: 60, 1k, 2.5M";
-      DialogField off = d.addNumber("offset", "DC offset (added to the wave)", "V", wasWave ? siText(comp.offset) : "0", null);
-      off.waveOnly = true;
-      openDialog(d);
-      if (comp != null) d.focus = 1;//editing starts on the voltage, a new source starts by picking its type
-      return;
-    }
-    String quantity = type.equals("Resistor") ? "Resistance" : type.equals("Capacitor") ? "Capacitance" : "Inductance";
-    String example = type.equals("Resistor") ? "Examples: 100, 4.7k, 1M" : type.equals("Capacitor") ? "Examples: 10u, 100n, 2.2m" : "Examples: 1m, 10u, 2.5";
-    d.addNumber("value", quantity, unitOf(type), comp == null ? "" : siText(comp.value), "positive").example = example;
-    if (type.equals("Capacitor") || type.equals("Inductor")) {
-      boolean cap = type.equals("Capacitor");
-      d.addNumber("start", cap ? "Starting voltage" : "Starting current", cap ? "V" : "A", comp == null ? "0" : siText(comp.startingValue), null).example = "Usually 0";
-    }
-    openDialog(d);
-  }
-
-  //copy what was typed in a part dialog onto a component
+  //copy what was typed in a part dialog onto a component (Parts.pde)
   void applyValues(Component comp, Dialog d) {
-    if (comp.type.equals("Source")) {
-      comp.waveform = WAVEFORMS[d.field("wave").pick];
-      comp.value = d.value("value");
-      boolean dc = comp.waveform.equals("DC");
-      comp.frequency = dc ? 0 : d.value("frequency");
-      comp.offset = dc ? 0 : d.value("offset");
-      return;
-    }
-    comp.value = d.value("value");
-    comp.startingValue = d.field("start") == null ? 0 : d.value("start");
+    applyPartValues(comp, d);
   }
 
   //end the wire being drawn at its last point (a wire with no points but its start is removed)
@@ -631,7 +588,7 @@ class Circuit {
   void editHovered() {
     if (!isIdle()) return;
     Component comp = componentAtMouse();
-    if (comp == null || comp.type == "Switch" || comp.type == "Voltmeter" || comp.type == "Ammeter" || comp.type == "Diode") return;
+    if (comp == null || partDef(comp.type).noValues) return;
     openPartDialog(comp.type, comp);
   }
 
@@ -967,6 +924,13 @@ class Component {
   boolean simulatedTransient = false;
   boolean beingPlaced = true;
   Element element;//its part in the last simulation (Elements.pde)
+  String designator = "";//R1, C2, V1... given when simulated
+  //settings of particular kinds of parts
+  String switchMode = "Closed";//switch: "Closed", "Open", "Closes" or "Opens" (at switchTime)
+  float switchTime = 0;
+  float position = 0.5;//potentiometer: where the wiper is, 0 to 1
+  ArrayList<float[]> extras;//more values for the hover card, over time (Parts.pde extras)
+  ArrayList<Float> powers;//power absorbed (sources: delivered) over time
 
   CircuitNode[] pins = new CircuitNode[0];//the node at each of its pins (Parts.pde says where they are)
 
@@ -1042,40 +1006,16 @@ class Component {
     return nf(val, 1, decimals);
   }
 
-  // Draw rotated scientific notation at (x, y)
+  //draw the part's value next to it (Parts.pde says what and where)
   void drawValue() {
-    
-    //format value add add unit
-    String display = formatValue(value, 1);
-    switch (type) {
-    case "Source":
-      display+="V";
-      if (!waveform.equals("DC")) {
-        //peak voltage and frequency, plus the offset if there is one
-        display += "pk " + formatValue(frequency, 1) + "Hz";
-        if (offset != 0) display += "\n" + (offset > 0 ? "+" : "") + formatValue(offset, 1) + "V offset";
-      }
-      break;
-    case "Resistor":
-      display+="Ω";
-      break;
-    case "Capacitor":
-      display+="f";
-      break;
-    case "Inductor":
-      display+="H";
-      break;
-    default:
-      return;
-    }
-
-    //display formatted value
+    String display = partLabel(this);
+    if (display == null) return;
     pushMatrix();
     translate(x+accumX, y+accumY);
     fill(0);
     textSize(16);
-    if (type == "Source" && !waveform.equals("DC")) {
-      //longer label: under the source, or beside it when it is vertical
+    if (longLabel(this)) {
+      //longer label: under the part, or beside it when it is vertical
       if (rotation % 180 == 0) {
         textAlign(CENTER, TOP);
         text(display, 0, 30);
@@ -1084,17 +1024,16 @@ class Component {
         text(display, 32, 0);
       }
     } else {
+      int[] at = partDef(type).labelAt;
       rotate(radians(rotation));
-      translate(30, 30); // Move to the position after rotating
+      translate(at[0], at[1]); // Move to the position after rotating
       rotate(radians(-rotation));
       textAlign(CENTER, CENTER);
       text(display, 0, 0);
     }
-
     noFill();
     popMatrix();
   }
-
 
   //draw the component symbol, rotated around its center (Parts.pde)
   void drawComponent() {

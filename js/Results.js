@@ -160,6 +160,8 @@ class Results {
       const item = {
         comp, name: comp.designator, v, i, selected: false, color: null, stats: null, cache: null,
         isSource: !!comp.def.delivers,
+        extras: comp.extras || [],
+        p: Float64Array.from(comp.powers || []), // power delivered (sources) or absorbed
       };
       this.items.push(item);
       this.byComp.set(comp, item);
@@ -188,7 +190,7 @@ class Results {
 
     // the scope starts with the capacitors and inductors in it (or the first source)
     if (this.transient) {
-      const reactive = this.items.filter((it) => it.comp.type === "Capacitor" || it.comp.type === "Inductor");
+      const reactive = this.items.filter((it) => it.comp.def.reactive);
       const start = reactive.length ? reactive.slice(0, 3) : this.items.filter((it) => it.isSource).slice(0, 1);
       for (const it of start) this.select(it, true);
     }
@@ -210,24 +212,31 @@ class Results {
   }
 
   // min, max, average and RMS over the whole simulation (weighted by time)
-  statsOf(item) {
-    if (item.stats) return item.stats;
-    const calc = (vals) => {
-      let min = Infinity, max = -Infinity;
-      for (const x of vals) { if (x < min) min = x; if (x > max) max = x; }
-      const ts = this.times;
-      if (!ts || ts.length < 2) return { min, max, avg: vals[0], rms: Math.abs(vals[0]) };
-      let s1 = 0, s2 = 0;
-      for (let k = 1; k < ts.length; k++) {
-        const dt = ts[k] - ts[k - 1];
-        s1 += ((vals[k] + vals[k - 1]) / 2) * dt;
-        s2 += ((vals[k] * vals[k] + vals[k - 1] * vals[k - 1]) / 2) * dt;
-      }
-      const span = ts[ts.length - 1] - ts[0] || 1;
-      return { min, max, avg: s1 / span, rms: Math.sqrt(s2 / span) };
-    };
-    item.stats = { v: calc(item.v), i: calc(item.i) };
+  // (or of one of its values over time, when values is given)
+  statsOf(item, values) {
+    if (values) {
+      if (!item.statsCache) item.statsCache = new Map();
+      if (!item.statsCache.has(values)) item.statsCache.set(values, this.calcStats(values));
+      return item.statsCache.get(values);
+    }
+    if (!item.stats) item.stats = { v: this.calcStats(item.v), i: this.calcStats(item.i) };
     return item.stats;
+  }
+
+  // min, max, average and RMS of values over the whole simulation (weighted by time)
+  calcStats(vals) {
+    let min = Infinity, max = -Infinity;
+    for (const x of vals) { if (x < min) min = x; if (x > max) max = x; }
+    const ts = this.times;
+    if (!ts || ts.length < 2) return { min, max, avg: vals[0], rms: Math.abs(vals[0]) };
+    let s1 = 0, s2 = 0;
+    for (let k = 1; k < ts.length; k++) {
+      const dt = ts[k] - ts[k - 1];
+      s1 += ((vals[k] + vals[k - 1]) / 2) * dt;
+      s2 += ((vals[k] * vals[k] + vals[k - 1] * vals[k - 1]) / 2) * dt;
+    }
+    const span = ts[ts.length - 1] - ts[0] || 1;
+    return { min, max, avg: s1 / span, rms: Math.sqrt(s2 / span) };
   }
 
   // part whose values the V and C keys search: the one under the mouse, else the last one clicked
@@ -357,8 +366,8 @@ class Results {
     const I = this.valueAt(it.i);
     const rot = ((c.rotation % 360) + 360) % 360;
     const horizontal = rot % 180 === 0;
-    const waveLabel = c.type === "Source" && c.waveform !== "DC";
     const out = this.tagSide(c);
+    const gap = c.def.tagGap || 30;
 
     // the current the readout names flows into pin i and on to pin iTo when I > 0
     const ends = c.endPoints();
@@ -378,9 +387,9 @@ class Results {
     let bx, by;
     if (horizontal) {
       bx = c.x - w / 2;
-      by = out < 0 ? c.y - 30 - h : c.y + 30;
+      by = out < 0 ? c.y - gap - h : c.y + gap;
     } else {
-      bx = out > 0 ? c.x + 30 : c.x - 30 - w;
+      bx = out > 0 ? c.x + gap : c.x - gap - w;
       by = c.y - h / 2;
     }
     const sel = this.byComp.get(c) && this.byComp.get(c).selected ? this.byComp.get(c).color : null;
@@ -410,10 +419,13 @@ class Results {
   // side of a part away from its value label (where its results tag goes): +1 below/right, -1 above/left
   tagSide(c) {
     const rot = ((c.rotation % 360) + 360) % 360;
-    const waveLabel = c.type === "Source" && c.waveform !== "DC";
-    let labelSide;
-    if (rot % 180 === 0) labelSide = waveLabel || rot === 0 ? 1 : -1;
-    else labelSide = waveLabel || rot === 270 ? 1 : -1;
+    // which side the value label is on (a long label goes under, or right of, the part)
+    let labelSide = 1;
+    if (!(c.def.longLabel && c.def.longLabel(c))) {
+      const [lx, ly] = c.def.labelAt || [30, 30];
+      const p = rotatePin(lx, ly, 0, 0, rot);
+      labelSide = Math.sign(rot % 180 === 0 ? p.y : p.x) || 1;
+    }
     return -labelSide;
   }
 
@@ -609,7 +621,7 @@ class Results {
     let delivered = 0;
     let absorbed = 0;
     for (const it of this.items) {
-      const p = it.v[0] * it.i[0];
+      const p = it.p[0];
       if (it.isSource) delivered += p;
       else absorbed += p;
     }
@@ -625,7 +637,7 @@ class Results {
       }
       const V = it.v[0];
       const I = it.i[0];
-      const P = V * I;
+      const P = it.p[0];
       noStroke();
       fill(20);
       textAlign(LEFT, CENTER);
@@ -689,11 +701,8 @@ class Results {
   }
 
   valueText(comp) {
-    if (comp.type === "Source") {
-      if (comp.waveform === "DC") return eng(comp.value, "V") + " DC";
-      return `${comp.waveform.replace(" (AC)", "")} ${eng(comp.value, "V")} ${eng(comp.frequency, "Hz")}`;
-    }
-    return eng(comp.value, UNITS[comp.type]);
+    if (comp.def.valueText) return comp.def.valueText(comp);
+    return eng(comp.value, comp.def.unit);
   }
 
   // ----- time based: parts list and scope -----
@@ -956,14 +965,15 @@ class Results {
     const c = it.comp;
     const V = this.valueAt(it.v);
     const I = this.valueAt(it.i);
-    const P = V * I;
+    const P = this.valueAt(it.p);
     const powerWord = it.isSource ? (P >= 0 ? "delivered" : "absorbed") : "absorbed";
+    // voltage, current and power, then any other values the part has (Parts.js readout extras)
     const rows = [
-      ["Voltage", eng(V, "V")],
-      ["Current", eng(I, "A")],
-      ["Power", `${eng(Math.abs(P), "W")} ${powerWord}`],
+      { label: "Voltage", values: it.v, unit: "V" },
+      { label: "Current", values: it.i, unit: "A", current: true },
+      { label: "Power", power: true },
+      ...it.extras.map((ex) => ({ label: ex.label, values: ex.values, unit: ex.unit, current: ex.unit === "A" })),
     ];
-    const st = this.transient ? this.statsOf(it) : null;
     push();
     textSize(12);
     const title = `${it.name} · ${c.def.name} ${this.valueText(c)}`;
@@ -1007,29 +1017,29 @@ class Results {
       ry += 18;
       textSize(12);
     }
-    rows.forEach(([label, value], r) => {
+    for (const row of rows) {
       fill(110);
       textAlign(LEFT, TOP);
-      text(label, x + 10, ry);
-      fill(r === 1 ? CURRENT_COLOR : 20);
+      text(row.label, x + 10, ry);
+      fill(row.current ? CURRENT_COLOR : 20);
       textAlign(RIGHT, TOP);
+      const now = row.power ? (this.transient ? eng(P, "W") : `${eng(Math.abs(P), "W")} ${powerWord}`) : eng(this.valueAt(row.values), row.unit);
       if (this.transient) {
         let cx = x + 10 + colW[0];
-        text(r === 2 ? eng(P, "W") : value, cx + colW[1], ry);
+        text(now, cx + colW[1], ry);
         cx += colW[1];
-        const sv = r === 0 ? st.v : r === 1 ? st.i : null;
-        if (sv) {
-          const u = r === 0 ? "V" : "A";
+        if (!row.power) {
+          const sv = this.statsOf(it, row.values);
           fill(90);
-          text(eng(sv.min, u), cx + colW[2], ry);
-          text(eng(sv.max, u), cx + colW[2] + colW[3], ry);
-          text(eng(sv.rms, u), cx + colW[2] + colW[3] + colW[4], ry);
+          text(eng(sv.min, row.unit), cx + colW[2], ry);
+          text(eng(sv.max, row.unit), cx + colW[2] + colW[3], ry);
+          text(eng(sv.rms, row.unit), cx + colW[2] + colW[3] + colW[4], ry);
         }
       } else {
-        text(value, x + w - 10, ry);
+        text(now, x + w - 10, ry);
       }
       ry += 18;
-    });
+    }
     if (this.transient) {
       fill(140);
       textSize(11);

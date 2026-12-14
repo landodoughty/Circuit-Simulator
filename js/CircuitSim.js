@@ -132,7 +132,7 @@ function startSimulation() {
   }
   // the boxes start with the last values used, so re-simulating is just S, Enter
   const placed = circuit.components.filter((c) => !c.beingPlaced);
-  const freqs = placed.filter((c) => c.type === "Source" && c.waveform !== "DC" && c.frequency > 0).map((c) => c.frequency);
+  const freqs = placed.filter((c) => c.def.wave && c.waveform !== "DC" && c.frequency > 0).map((c) => c.frequency);
   const fastest = freqs.length ? Math.max(...freqs) : 0;
   const limit = sim.maxIterations;
   openDialog({
@@ -173,7 +173,7 @@ function runSimulation(maxTime, dt) {
   }
 
   const solution = sim.solve(maxTime, dt);
-  if (!solution || solution.length === 0) {
+  if (!solution) {
     setStatus("Unable to simulate circuit");
     return;
   }
@@ -188,11 +188,27 @@ function runSimulation(maxTime, dt) {
     const voltages = new Float64Array(N);
     const currents = new Float64Array(N);
     const times = new Float64Array(N);
+    // power: every pin's voltage times the current into it, added up (what the part absorbs;
+    // sources show what they deliver)
+    const powers = new Float64Array(N);
+    const sign = comp.def.delivers ? -1 : 1;
     for (let k = 0; k < N; k++) {
       voltages[k] = sim.pinVoltage(el, ro.v[0], k) - sim.pinVoltage(el, ro.v[1], k);
       currents[k] = sim.pinCurrent(el, ro.i, k);
       times[k] = sim.timeList[k];
+      let p = 0;
+      for (let pin = 0; pin < el.nets.length; pin++) p += sim.pinVoltage(el, pin, k) * sim.pinCurrent(el, pin, k);
+      powers[k] = sign * p;
     }
+    comp.powers = powers;
+    // more values for the hover card (a voltage between two pins, or the current into a pin)
+    comp.extras = (ro.extras || []).map((ex) => {
+      const values = new Float64Array(N);
+      for (let k = 0; k < N; k++) {
+        values[k] = ex.v ? sim.pinVoltage(el, ex.v[0], k) - sim.pinVoltage(el, ex.v[1], k) : sim.pinCurrent(el, ex.i, k);
+      }
+      return { label: ex.label, unit: ex.v ? "V" : "A", values };
+    });
     if (sim.staticCircuit) {
       comp.voltage = voltages[0];
       comp.current = currents[0];
@@ -301,8 +317,8 @@ function keyPressed() {
     return false;
   }
 
-  // 1-4 add a part, like the buttons in the side column
-  const part = "1234".indexOf(key);
+  // 1-9 add a part, like the tiles in the side column
+  const part = "123456789".indexOf(key);
   if (key.length === 1 && part >= 0 && part < COMPONENT_TYPES.length) {
     circuit.requestAdd(COMPONENT_TYPES[part]);
     return false;

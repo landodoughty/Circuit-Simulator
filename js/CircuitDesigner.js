@@ -9,7 +9,6 @@ let showLabel = true;
 let showCrosshair = false;
 
 // the kinds of parts are described in Parts.js
-const START_UNITS = { Capacitor: "V", Inductor: "A" };
 
 // snap a coordinate to the grid
 function snap(v) {
@@ -260,70 +259,21 @@ class Circuit {
 
   // copy what was typed in the part dialog onto a component
   applyValues(comp, vals) {
-    if (!vals) return;
-    if (comp.type === "Source") {
-      comp.waveform = WAVEFORMS[vals.wave];
-      comp.value = vals.value;
-      const dc = comp.waveform === "DC";
-      comp.frequency = dc ? 0 : vals.frequency;
-      comp.offset = dc ? 0 : vals.offset;
-      return;
-    }
-    comp.value = vals.value;
-    comp.startingValue = Number.isFinite(vals.start) ? vals.start : 0;
+    if (vals) comp.def.apply(comp, vals);
   }
 
-  // one dialog with all of a part's settings; comp is the part being edited, or null for a new one
+  // one dialog with all of a part's settings (from Parts.js); comp is the part being edited, or null for a new one
   partDialog(type, comp, done) {
-    const noun = PARTS[type].noun;
-    const positive = (v) => (v > 0 ? null : "Must be more than 0");
-    const fields = [];
-    let summary = null;
-    let focus = 0;
-    if (type === "Source") {
-      const isWave = (d) => d.choice("wave") !== 0;
-      const wasWave = comp && comp.waveform !== "DC";
-      fields.push({
-        key: "wave", kind: "choice", label: "Type",
-        options: WAVEFORMS.map((w) => w.replace(" (AC)", "")),
-        choice: comp ? Math.max(0, WAVEFORMS.indexOf(comp.waveform)) : 0,
-        glyph: (k) => (k === 0 ? [[-14, -3], [14, -3]] : waveGlyph(WAVEFORMS[k])),
-      });
-      fields.push({
-        key: "value", label: (d) => (isWave(d) ? "Amplitude (peak voltage)" : "Voltage"), unit: "V",
-        value: comp ? siText(comp.value) : "", example: "Examples: 5, 12, -3.3, 500m",
-      });
-      fields.push({
-        key: "frequency", label: "Frequency", unit: "Hz", visible: isWave, check: positive,
-        value: wasWave ? siText(comp.frequency) : "", example: "Examples: 60, 1k, 2.5M",
-      });
-      fields.push({
-        key: "offset", label: "DC offset (added to the wave)", unit: "V", visible: isWave,
-        value: wasWave ? siText(comp.offset) : "0",
-      });
-      summary = (v) => {
-        if (v.wave === 0 || !(v.frequency > 0) || !Number.isFinite(v.value) || !Number.isFinite(v.offset)) return null;
-        const a = Math.abs(v.value);
-        return `One cycle every ${engShort(1 / v.frequency, "s")} · goes from ${engTrim(v.offset - a, "V")} to ${engTrim(v.offset + a, "V")}`;
-      };
-      focus = comp ? 1 : 0; // a new source starts by picking its type
-    } else {
-      const quantity = { Resistor: "Resistance", Capacitor: "Capacitance", Inductor: "Inductance" }[type] || "Value";
-      const examples = { Resistor: "Examples: 100, 4.7k, 1M", Capacitor: "Examples: 10u, 100n, 2.2m", Inductor: "Examples: 1m, 10u, 2.5" };
-      fields.push({ key: "value", label: quantity, unit: UNITS[type] || "", value: comp ? siText(comp.value) : "", check: positive, example: examples[type] });
-      if (type === "Capacitor" || type === "Inductor") {
-        fields.push({
-          key: "start", label: type === "Capacitor" ? "Starting voltage" : "Starting current", unit: START_UNITS[type],
-          value: comp ? siText(comp.startingValue) : "0", example: "Usually 0",
-        });
-      }
-    }
+    const def = PARTS[type];
+    const noun = def.noun;
     const name = comp && comp.designator ? `${comp.designator} (${noun})` : noun;
     openDialog({
       title: comp ? `Edit ${name}` : `Add ${withArticle(noun)}`,
       submitLabel: comp ? "Save" : "Add",
       hint: comp ? null : "Then click to place it · R rotates",
-      fields, summary, focus,
+      fields: def.fields(comp),
+      summary: def.summary || null,
+      focus: def.focus ? def.focus(comp) : 0,
       onSubmit: (vals) => done(vals),
     });
   }
@@ -817,6 +767,8 @@ class Component {
     this.waveform = "DC";
     this.frequency = 0;
     this.offset = 0;
+    // other settings, depending on the kind of part (Parts.js defaults)
+    this.params = { ...(PARTS[type].defaults || {}) };
     this.x = -10000;
     this.y = -10000;
     this.rotation = 0;
@@ -882,22 +834,17 @@ class Component {
 
   // draw formatted value and unit next to the component
   drawValue() {
-    const unit = UNITS[this.type];
-    if (unit === undefined) return;
-    let display = formatValue(this.value, 1) + unit;
-    if (this.type === "Source" && this.waveform !== "DC") {
-      // peak voltage and frequency, plus the offset if there is one
-      display = formatValue(this.value, 1) + "Vpk " + formatValue(this.frequency, 1) + "Hz";
-      if (this.offset !== 0) display += "\n" + (this.offset > 0 ? "+" : "") + formatValue(this.offset, 1) + "V offset";
-    }
+    const def = this.def;
+    if (!def.fields) return; // nothing to show (ground)
+    const display = def.label ? def.label(this) : formatValue(this.value, 1) + def.unit;
 
     push();
     translate(this.x, this.y);
     noStroke();
     fill(0);
     textSize(16);
-    if (this.type === "Source" && this.waveform !== "DC") {
-      // longer label: under the source, or beside it when it is vertical
+    if (def.longLabel && def.longLabel(this)) {
+      // longer label: under the part, or beside it when it is vertical
       if (this.rotation % 180 === 0) {
         textAlign(CENTER, TOP);
         text(display, 0, 30);
@@ -906,8 +853,9 @@ class Component {
         text(display, 32, 0);
       }
     } else {
+      const [lx, ly] = def.labelAt || [30, 30];
       rotate(radians(this.rotation));
-      translate(30, 30);
+      translate(lx, ly);
       rotate(radians(-this.rotation));
       textAlign(CENTER, CENTER);
       text(display, 0, 0);

@@ -8,12 +8,29 @@ class Converter {
     connections = new ArrayList<ArrayList<CircuitNode>>();
   }
 
-  //change first row to be the negative of the battery;
+  //choose ground (net A, 0 V): every net with a ground symbol on it, joined into one.
+  //With no ground symbol, the net on a source's - side (its first pin) becomes ground.
   void fix() {
+    ArrayList<CircuitNode> grounded = new ArrayList<CircuitNode>();
+    ArrayList<ArrayList<CircuitNode>> others = new ArrayList<ArrayList<CircuitNode>>();
+    for (ArrayList<CircuitNode> net : connections) {
+      boolean hasGround = false;
+      for (Component comp : c.components) {
+        if (!comp.beingPlaced && comp.type.equals("Ground") && net.contains(comp.pins[0])) hasGround = true;
+      }
+      if (hasGround) grounded.addAll(net);
+      else others.add(net);
+    }
+    if (grounded.size() > 0) {
+      connections = new ArrayList<ArrayList<CircuitNode>>();
+      connections.add(grounded);
+      connections.addAll(others);
+      return;
+    }
     for (int j = 0; j<connections.size(); j++) {
 
       for (int i =0; i<c.components.size(); i++) {
-        if (c.components.get(i).type == "Source") {
+        if (partDef(c.components.get(i).type).delivers) {
           if (!c.components.get(i).beingPlaced && connections.get(j).contains(c.components.get(i).pins[0])) {
             ArrayList<CircuitNode> temp = connections.get(j);
             connections.set(j, connections.get(0));
