@@ -14,7 +14,7 @@ class Converter {
 
       for (int i =0; i<c.components.size(); i++) {
         if (c.components.get(i).type == "Source") {
-          if (connections.get(j).contains(c.components.get(i).node1)) {
+          if (!c.components.get(i).beingPlaced && connections.get(j).contains(c.components.get(i).pins[0])) {
             ArrayList<CircuitNode> temp = connections.get(j);
             connections.set(j, connections.get(0));
             connections.set(0, temp);
@@ -50,21 +50,23 @@ class Converter {
     }
 
     for (Component comp : c.components) {
-      char node1 = ' ';
-      char node2 = ' ';
-      for (int i =0; i<connections.size(); i++) {
-        if (connections.get(i).contains(comp.node1)) {
-          node1 = (char) ('A' + i);
-          comp.node1.label(node1);
+      if (comp.beingPlaced) continue;
+      //the net of each of its pins
+      int[] nets = new int[comp.pins.length];
+      boolean allConnected = true;
+      for (int k = 0; k < comp.pins.length; k++) {
+        nets[k] = -1;
+        for (int i =0; i<connections.size(); i++) {
+          if (connections.get(i).contains(comp.pins[k])) {
+            nets[k] = i;
+            comp.pins[k].label((char) ('A' + i));
+          }
         }
-        if (connections.get(i).contains(comp.node2)) {
-          node2 = (char) ('A' + i);
-          comp.node2.label(node2);
-        }
+        if (nets[k] < 0) allConnected = false;
       }
       comp.element = null;
-      if (node1!=' '&&node2!=' ') {
-        Element el = makeElement(comp, new int[] {node1 - 'A', node2 - 'A'});
+      if (allConnected) {
+        Element el = makeElement(comp, nets);
         if (el != null) {
           g.addElement(el);
           comp.element = el;

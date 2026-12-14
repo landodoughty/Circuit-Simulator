@@ -106,13 +106,6 @@ function keyBadge(label, xRight, y, light) {
 //----------------------------------------------------------------------------------------------------
 // left side column
 
-const PART_INFO = {
-  Source: { sub: "DC, sine, square and more", noun: "source" },
-  Resistor: { sub: "resistance in Ω", noun: "resistor" },
-  Capacitor: { sub: "capacitance in F, starting V", noun: "capacitor" },
-  Inductor: { sub: "inductance in H, starting A", noun: "inductor" },
-};
-
 class Sidebar {
   constructor() {
     this.hits = [];
@@ -177,7 +170,7 @@ class Sidebar {
     if (activePopup) return { title: "Controls", lines: [["Tab", "next box"], ["Enter", "OK"], ["Esc", "cancel"]] };
     if (circuit.placing) {
       return {
-        title: `Placing ${withArticle(PART_INFO[circuit.placing.type] ? PART_INFO[circuit.placing.type].noun : "part")}`,
+        title: `Placing ${withArticle(circuit.placing.def.noun)}`,
         lines: [["Click", "put it down"], ["R", "rotate"], ["Esc", "cancel"]],
         active: true,
       };
@@ -347,10 +340,10 @@ class Sidebar {
     fill(20);
     textSize(13);
     textAlign(LEFT, CENTER);
-    text(r.type, r.x + 56, r.y + 14);
+    text(PARTS[r.type].name, r.x + 56, r.y + 14);
     fill(120);
     textSize(10.5);
-    text(PART_INFO[r.type].sub, r.x + 56, r.y + 29);
+    text(PARTS[r.type].sub, r.x + 56, r.y + 29);
     keyBadge(String(i + 1), r.x + r.w - 8, r.y + 14);
   }
 

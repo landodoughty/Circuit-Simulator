@@ -5,8 +5,6 @@ final int SIDEBAR_W = 216;
 final int UI_HEADER_H = 36;
 final int DIALOG_HEADER_H = 34;
 color DANGER = 0xffC92A2A;
-String[] PART_TYPES = {"Source", "Resistor", "Capacitor", "Inductor"};
-String[] PART_SUBS = {"DC, sine, square and more", "resistance in ohms", "capacitance in F, starting V", "inductance in H, starting A"};
 String[] WAVE_NAMES = {"DC", "Sine", "Square", "Triangle", "Sawtooth"};
 String VALUE_CHARS = "0123456789.-+eEpnumkKMG";
 
@@ -396,10 +394,10 @@ class Sidebar {
     fill(20);
     textSize(13);
     textAlign(LEFT, CENTER);
-    text(PART_TYPES[i], r[0] + 56, r[1] + 13);
+    text(partDef(PART_TYPES[i]).name, r[0] + 56, r[1] + 13);
     fill(120);
     textSize(10.5);
-    text(PART_SUBS[i], r[0] + 56, r[1] + 28);
+    text(partDef(PART_TYPES[i]).sub, r[0] + 56, r[1] + 28);
     keyBadge(str(i + 1), r[0] + r[2] - 8, r[1] + 14, false);
   }
 

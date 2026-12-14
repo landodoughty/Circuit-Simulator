@@ -128,22 +128,6 @@ ArrayList<Double> niceTicks(double lo, double hi, int count) {
   return ticks;
 }
 
-String designatorPrefix(String type) {
-  if (type.equals("Source")) return "V";
-  if (type.equals("Resistor")) return "R";
-  if (type.equals("Capacitor")) return "C";
-  if (type.equals("Inductor")) return "L";
-  return null;
-}
-
-String unitOf(String type) {
-  if (type.equals("Source")) return "V";
-  if (type.equals("Resistor")) return "Ω";
-  if (type.equals("Capacitor")) return "F";
-  if (type.equals("Inductor")) return "H";
-  return "";
-}
-
 //----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
 class ResultItem {
@@ -268,23 +252,22 @@ class Results {
     HashMap<String, Integer> counts = new HashMap<String, Integer>();
     for (Component comp : circ.components) {
       if (comp.beingPlaced || !(comp.simulated || comp.simulatedTransient)) continue;
-      String prefix = designatorPrefix(comp.type);
+      String prefix = partDef(comp.type).prefix;
       if (prefix == null) continue;
       int n = counts.containsKey(prefix) ? counts.get(prefix) + 1 : 1;
       counts.put(prefix, n);
       ResultItem it = new ResultItem();
       it.comp = comp;
       it.name = prefix + n;
-      it.isSource = comp.type.equals("Source");
-      float flip = it.isSource ? -1 : 1;
+      it.isSource = partDef(comp.type).delivers;
       if (sim.staticCircuit) {
-        it.v = new float[] {flip * comp.voltage};
+        it.v = new float[] {comp.voltage};
         it.i = new float[] {comp.current};
       } else {
         it.v = new float[N];
         it.i = new float[N];
         for (int k = 0; k < N; k++) {
-          it.v[k] = flip * comp.voltages.get(k);
+          it.v[k] = comp.voltages.get(k);
           it.i[k] = comp.currents.get(k);
         }
       }
@@ -308,7 +291,7 @@ class Results {
         for (CircuitNode node : simNets.get(j)) {
           Component owner = null;
           for (Component comp : circ.components) {
-            if (!comp.beingPlaced && (comp.node1 == node || comp.node2 == node)) owner = comp;
+            if (!comp.beingPlaced && comp.hasPin(node)) owner = comp;
           }
           if (owner == null) continue;
           if (net.at == null || node.y < net.at.y || (node.y == net.at.y && node.x < net.at.x)) {
@@ -547,10 +530,11 @@ class Results {
     boolean horizontal = rot % 180 == 0;
     int out = tagSide(c);
 
-    //current flows from node1 to node2 inside the part when I > 0 (for sources: out of the + side)
+    //the current the readout names flows into pin readI and on to pin readITo when I > 0
     PVector[] e = c.endPoints();
-    float dx = Math.signum(e[1].x - e[0].x);
-    float dy = Math.signum(e[1].y - e[0].y);
+    PartDef def = partDef(c.type);
+    float dx = Math.signum(e[def.readITo].x - e[def.readI].x);
+    float dy = Math.signum(e[def.readITo].y - e[def.readI].y);
     if (I < 0) {
       dx = -dx;
       dy = -dy;
@@ -1150,7 +1134,7 @@ class Results {
     String powerWord = it.isSource ? (P >= 0 ? "delivered" : "absorbed") : "absorbed";
     boolean tr = isTransient();
     textSize(12);
-    String title = it.name + " - " + c.type + " " + valueText(c);
+    String title = it.name + " - " + partDef(c.type).name + " " + valueText(c);
     String sub = tr ? "at t = " + eng(t, "s", 4) : "DC operating point";
     float[] colW = {64, 96, 76, 76, 76};
     float w = tr ? 408 : max(220, textWidth(title) + 24);

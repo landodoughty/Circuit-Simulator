@@ -45,7 +45,7 @@ class Circuit {
     curves = new ArrayList<Curve>();
     components = new ArrayList<Component>();
     //the buttons for adding parts, simulating, display settings and reset are in the side column (Ui.pde)
-    //Diode, Switch, Voltmeter and Ammeter can still be drawn (add them to PART_TYPES) but they can't be simulated
+    //the kinds of parts are described in Parts.pde
   }
 
   //remove everything and put the view back to normal
@@ -496,8 +496,8 @@ class Circuit {
     moveDidMove = false;
 
     movingWires.clear();
-    CircuitNode[] ends = {comp.node1, comp.node2};
-    for (int e = 0; e < 2; e++) {
+    CircuitNode[] ends = comp.pins;
+    for (int e = 0; e < ends.length; e++) {
       //if another component shares this end the wires stay with that component
       if (sharedWithOther(ends[e], comp)) continue;
       for (Curve curve : curves) {
@@ -510,7 +510,7 @@ class Circuit {
 
   boolean sharedWithOther(CircuitNode node, Component comp) {
     for (Component other : components) {
-      if (other != comp && !other.beingPlaced && (other.node1 == node || other.node2 == node)) return true;
+      if (other != comp && !other.beingPlaced && other.hasPin(node)) return true;
     }
     return false;
   }
@@ -576,18 +576,16 @@ class Circuit {
   void dropComponent() {
     Component comp = movingComp;
     movingComp = null;
-    CircuitNode old1 = comp.node1;
-    CircuitNode old2 = comp.node2;
+    CircuitNode[] oldNodes = comp.pins;
     PVector[] ends = comp.endPoints();
-    CircuitNode new1 = addNode((int) ends[0].x, (int) ends[0].y);
-    CircuitNode new2 = addNode((int) ends[1].x, (int) ends[1].y);
-    comp.node1 = new1;
-    comp.node2 = new2;
+    CircuitNode[] newNodes = new CircuitNode[ends.length];
+    for (int k = 0; k < ends.length; k++) newNodes[k] = addNode((int) ends[k].x, (int) ends[k].y);
+    comp.pins = newNodes;
 
     //move the wires that followed over to the new nodes
     for (WireEnd we : movingWires) {
-      CircuitNode oldNode = we.endIndex == 0 ? old1 : old2;
-      CircuitNode newNode = we.endIndex == 0 ? new1 : new2;
+      CircuitNode oldNode = oldNodes[we.endIndex];
+      CircuitNode newNode = newNodes[we.endIndex];
       if (we.atStart) {
         we.curve.start = newNode;
       } else {
@@ -598,10 +596,8 @@ class Circuit {
     }
     movingWires.clear();
 
-    old1.numConnections--;
-    old2.numConnections--;
-    removeIfOrphan(old1);
-    removeIfOrphan(old2);
+    for (CircuitNode node : oldNodes) node.numConnections--;
+    for (CircuitNode node : oldNodes) removeIfOrphan(node);
     invalidateResults();
   }
 
@@ -696,10 +692,10 @@ class Circuit {
 
   void deleteComponent(Component comp) {
     components.remove(comp);
-    comp.node1.numConnections--;
-    comp.node2.numConnections--;
-    removeIfOrphan(comp.node1);
-    removeIfOrphan(comp.node2);
+    for (CircuitNode node : comp.pins) {
+      node.numConnections--;
+      removeIfOrphan(node);
+    }
     invalidateResults();
   }
 
@@ -739,7 +735,7 @@ class Circuit {
 class WireEnd {
   Curve curve;
   boolean atStart;//which end of the wire
-  int endIndex;//which end of the component (0 = node1, 1 = node2)
+  int endIndex;//which pin of the component
   ArrayList<PVector> saved;//wire's points before the move
 
   WireEnd(Curve curve, boolean atStart, int endIndex) {
@@ -972,8 +968,7 @@ class Component {
   boolean beingPlaced = true;
   Element element;//its part in the last simulation (Elements.pde)
 
-  CircuitNode node1;
-  CircuitNode node2;
+  CircuitNode[] pins = new CircuitNode[0];//the node at each of its pins (Parts.pde says where they are)
 
   Component(float val, String type) {
     this.value = val;
@@ -999,35 +994,39 @@ class Component {
     if (mousePressed) {
       beingPlaced = false;
 
-      if (rotation%360 ==0) {
-        node1 = c.addNode(x+50, y);
-        node2 = c.addNode(x-50, y);
-      } else if (rotation%360 ==90) {
-        node1 = c.addNode(x, y+50);
-        node2 = c.addNode(x, y-50);
-      } else if (rotation%360 ==180) {
-        node1 = c.addNode(x-50, y);
-        node2 = c.addNode(x+50, y);
-      } else if (rotation%360 ==270) {
-        node1 = c.addNode(x, y-50);
-        node2 = c.addNode(x, y+50);
-      }
+      place();
       delay(100);
     }
   }
 
-  //positions of node1 and node2 for the current position and rotation (same as when placing)
+  //add a node at every pin
+  void place() {
+    PVector[] ends = endPoints();
+    pins = new CircuitNode[ends.length];
+    for (int k = 0; k < ends.length; k++) pins[k] = c.addNode((int) ends[k].x, (int) ends[k].y);
+  }
+
+  //positions of its pins for the current position and rotation
   PVector[] endPoints() {
-    int r = (rotation % 360 + 360) % 360;
-    if (r == 0) return new PVector[] {new PVector(x+50, y), new PVector(x-50, y)};
-    if (r == 90) return new PVector[] {new PVector(x, y+50), new PVector(x, y-50)};
-    if (r == 180) return new PVector[] {new PVector(x-50, y), new PVector(x+50, y)};
-    return new PVector[] {new PVector(x, y-50), new PVector(x, y+50)};
+    int[][] offsets = partDef(type).pins;
+    PVector[] out = new PVector[offsets.length];
+    for (int k = 0; k < offsets.length; k++) out[k] = rotatePin(offsets[k][0], offsets[k][1], x, y, rotation);
+    return out;
+  }
+
+  //true if one of its pins is on this node
+  boolean hasPin(CircuitNode node) {
+    for (CircuitNode p : pins) if (p == node) return true;
+    return false;
   }
 
   //is the mouse over the component
   boolean isHovered() {
-    return rotation%180==0&&wmx()>x-40&&wmx()<x+40&&wmy()>y-25&&wmy()<y+25||rotation%180==90&&wmx()>x-25&&wmx()<x+25&&wmy()>y-40&&wmy()<y+40;
+    int[] box = partDef(type).box;
+    float dx = abs(wmx() - x);
+    float dy = abs(wmy() - y);
+    if (rotation % 180 == 0) return dx < box[0] && dy < box[1];
+    return dx < box[1] && dy < box[0];
   }
 
   // Convert value to readable engineering notation
@@ -1041,27 +1040,6 @@ class Component {
       }
     }
     return nf(val, 1, decimals);
-  }
-
-  //small picture of the source's wave, drawn inside its circle
-  void drawWaveGlyph() {
-    pushMatrix();
-    translate(x+accumX, y+accumY);
-    noFill();
-    beginShape();
-    if (waveform.equals("Square")) {
-      vertex(-14, 0); vertex(-14, -8); vertex(0, -8); vertex(0, 8); vertex(14, 8); vertex(14, 0);
-    } else if (waveform.equals("Triangle")) {
-      vertex(-14, 0); vertex(-7, -8); vertex(7, 8); vertex(14, 0);
-    } else if (waveform.equals("Sawtooth")) {
-      vertex(-14, 8); vertex(0, -8); vertex(0, 8); vertex(14, -8);
-    } else {
-      for (int i = 0; i <= 20; i++) {
-        vertex(-14 + 28 * i / 20.0, -8 * sin(TWO_PI * i / 20.0));
-      }
-    }
-    endShape();
-    popMatrix();
   }
 
   // Draw rotated scientific notation at (x, y)
@@ -1118,185 +1096,12 @@ class Component {
   }
 
 
-  //draw the component
+  //draw the component symbol, rotated around its center (Parts.pde)
   void drawComponent() {
-
-    //source draw
-    if (type=="Source") {
-
-      if (waveform.equals("DC")) {
-        //battery symbol
-        drawRotatedLine(x-50, y, x-5, y, rotation, x, y);
-        drawRotatedLine(x+50, y, x+5, y, rotation, x, y);
-        drawRotatedLine(x-5, y-30, x-5, y+30, rotation, x, y);
-        drawRotatedLine(x+5, y-20, x+5, y+20, rotation, x, y);
-      } else {
-        //circle with the shape of the wave inside
-        drawRotatedLine(x-50, y, x-25, y, rotation, x, y);
-        drawRotatedLine(x+50, y, x+25, y, rotation, x, y);
-        noFill();
-        circle(x+accumX, y+accumY, 50);
-        drawWaveGlyph();
-      }
-
-      //plus sign on the node2 side
-      drawRotatedLine(x-20, y-25, x-10, y-25, rotation, x, y);
-      drawRotatedLine(x-15, y-20, x-15, y-30, rotation, x, y);
-
-      //resistor draw
-    } else if (type=="Resistor") {
-
-      int h = 12;
-      drawRotatedLine(x-50, y, x-24, y, rotation, x, y);
-      drawRotatedLine(x+50, y, x+24, y, rotation, x, y);
-      for (int i = -24; i<24; i+=12) {
-        drawRotatedLine(x+i, y, x+i+3, y+h, rotation, x, y);
-        drawRotatedLine(x+i+9, y-h, x+i+3, y+h, rotation, x, y);
-        drawRotatedLine(x+i+9, y-h, x+i+12, y, rotation, x, y);
-      }
-
-      //capacitor draw
-    } else if (type=="Capacitor") {
-
-      drawRotatedLine(x-50, y, x-5, y, rotation, x, y);
-      drawRotatedLine(x+50, y, x+5, y, rotation, x, y);
-      drawRotatedLine(x-5, y-20, x-5, y+20, rotation, x, y);
-      drawRotatedLine(x+5, y-20, x+5, y+20, rotation, x, y);
-
-      //diode draw
-    } else if (type=="Diode") {
-
-      drawRotatedLine(x-50, y, x-15, y, rotation, x, y);
-      drawRotatedLine(x+50, y, x+15, y, rotation, x, y);
-      drawRotatedLine(x-15, y-15, x-15, y+15, rotation, x, y);
-      drawRotatedLine(x+15, y-15, x+15, y+15, rotation, x, y);
-      drawRotatedLine(x+15, y-15, x-15, y, rotation, x, y);
-      drawRotatedLine(x+15, y+15, x-15, y, rotation, x, y);
-
-      //switch draw
-    } else if (type=="Switch") {
-
-      drawRotatedLine(x-50, y, x-15, y, rotation, x, y);
-      drawRotatedLine(x+50, y, x+15, y, rotation, x, y);
-      drawRotatedLine(x+15, y-15, x-15, y, rotation, x, y);
-
-      //voltmeter draw
-    } else if (type=="Voltmeter") {
-      noFill();
-      circle(x, y, 50);
-      drawRotatedText("V", x, y, rotation);
-      drawRotatedLine(x-50, y, x-25, y, rotation, x, y);
-      drawRotatedLine(x+50, y, x+25, y, rotation, x, y);
-
-      //ammeter draw
-    } else if (type=="Ammeter") {
-      noFill();
-      circle(x, y, 50);
-      drawRotatedText("A", x, y, rotation);
-      drawRotatedLine(x-50, y, x-25, y, rotation, x, y);
-      drawRotatedLine(x+50, y, x+25, y, rotation, x, y);
-
-      //inductor draw
-    } else if (type=="Inductor") {
-      drawRotatedLine(x-50, y, x-30, y, rotation, x, y);
-      drawRotatedLine(x+50, y, x+30, y, rotation, x, y);
-      for (int i = -30; i<30; i+=15) {
-        drawRotatedArc(x-i-7.5, y, 15, 30, 0, 180, rotation, x, y);
-      }
-    }
-  }
-
-  //function that draws a line based on the rotation of the component
-  void drawRotatedLine(float x1, float y1, float x2, float y2, float rotation, float midX, float midY) {
     pushMatrix();
-    translate(accumX, accumY);
-    // Compute the relative positions of the points to the midpoint
-    float relX1 = x1 - midX;
-    float relY1 = y1 - midY;
-    float relX2 = x2 - midX;
-    float relY2 = y2 - midY;
-
-    float newX1, newY1, newX2, newY2;
-
-    // Normalize rotation to 0, 90, 180, or 270 degrees
-    rotation = (rotation % 360 + 360) % 360;
-
-    // Apply 90-degree rotations
-    if (rotation == 90) {
-      newX1 = midX - relY1;
-      newY1 = midY + relX1;
-      newX2 = midX - relY2;
-      newY2 = midY + relX2;
-    } else if (rotation == 180) {
-      newX1 = midX - relX1;
-      newY1 = midY - relY1;
-      newX2 = midX - relX2;
-      newY2 = midY - relY2;
-    } else if (rotation == 270) {
-      newX1 = midX + relY1;
-      newY1 = midY - relX1;
-      newX2 = midX + relY2;
-      newY2 = midY - relX2;
-    } else { // 0 degrees (no rotation)
-      newX1 = x1;
-      newY1 = y1;
-      newX2 = x2;
-      newY2 = y2;
-    }
-
-    line(newX1, newY1, newX2, newY2);
-    popMatrix();
-  }
-
-  //function that draws text based on the rotation of the component
-  void drawRotatedText(String txt, float x, float y, int rotation) {
-    pushMatrix();
-    translate(x+accumX, y+accumY);  // Move to the text location
-
-    // Normalize rotation to 0, 90, 180, or 270 degrees
-    rotation = (rotation % 360 + 360) % 360;
-
-    // Apply the correct rotation
-    if (rotation == 90) {
-      rotate(HALF_PI);
-    } else if (rotation == 180) {
-      rotate(PI);
-    } else if (rotation == 270) {
-      rotate(PI + HALF_PI);
-    } else { // 0 degrees
-    }
-    textAlign(CENTER, CENTER);
-    textSize(40);
-    //stroke(1);
-    text(txt, 0, 0);  // Draw text at new rotated position
-    popMatrix();
-  }
-
-  //function that draws arc based on the rotation of the component
-  void drawRotatedArc(float centerX, float centerY, float w, float h, float startAngle, float stopAngle,
-    int rotation, float pivotX, float pivotY) {
-    noFill();
-    pushMatrix();
-
-    // Translate to the pivot point
-    translate(pivotX+accumX, pivotY+accumY);
-
-    // Normalize rotation to 0, 90, 180, or 270 degrees
-    rotation = (rotation % 360 + 360) % 360;
-
-    // Apply 90-degree rotation
-    if (rotation == 90) {
-      rotate(HALF_PI);
-    } else if (rotation == 180) {
-      rotate(PI);
-    } else if (rotation == 270) {
-      rotate(PI + HALF_PI);
-    }
-
-    // Translate to the arc's center relative to pivot, then draw
-    translate(centerX - pivotX, centerY - pivotY);
-    arc(0, 0, w, h, radians(startAngle), radians(stopAngle));
-
+    translate(x + accumX, y + accumY);
+    rotate(radians(rotation));
+    drawSymbol(this);
     popMatrix();
   }
 }

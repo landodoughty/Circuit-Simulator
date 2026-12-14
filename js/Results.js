@@ -6,14 +6,11 @@
 //    (voltage and current) with a time cursor for time based circuits. Everything on the circuit shows
 //    the values at the cursor time, so dragging the cursor (or pressing Space to play) animates it.
 //
-// Sign conventions used in the panel and the scope:
+// Each part shows the voltage and current its readout in Parts.js names. For example:
 //  * resistors, capacitors and inductors: voltage is from the part's first node to its second, and
 //    positive current flows through the part from its first node to its second (power = absorbed)
 //  * sources: voltage is + side minus - side, and positive current flows out of the + side
 //    (power = delivered)
-
-const DESIGNATOR_PREFIX = { Source: "V", Resistor: "R", Capacitor: "C", Inductor: "L" };
-const TYPE_NAMES = { Source: "Source", Resistor: "Resistor", Capacitor: "Capacitor", Inductor: "Inductor" };
 const TRACE_COLORS = ["#1f6fd1", "#e8590c", "#2b8a3e", "#c2255c", "#7048e8", "#0b7285", "#a07d00", "#5c3d2e"];
 const CURRENT_COLOR = "#0b7285";
 const RESULTS_HEADER_H = 30;
@@ -154,16 +151,15 @@ class Results {
     const counts = {};
     for (const comp of circuit.components) {
       if (comp.beingPlaced || !(comp.simulated || comp.simulatedTransient)) continue;
-      const prefix = DESIGNATOR_PREFIX[comp.type];
+      const prefix = comp.def.prefix;
       if (!prefix) continue;
       counts[prefix] = (counts[prefix] || 0) + 1;
       comp.designator = prefix + counts[prefix];
-      const flip = comp.type === "Source" ? -1 : 1;
-      const v = sim.staticCircuit ? Float64Array.of(flip * comp.voltage) : comp.voltages.map((x) => flip * x);
+      const v = sim.staticCircuit ? Float64Array.of(comp.voltage) : Float64Array.from(comp.voltages);
       const i = sim.staticCircuit ? Float64Array.of(comp.current) : Float64Array.from(comp.currents);
       const item = {
         comp, name: comp.designator, v, i, selected: false, color: null, stats: null, cache: null,
-        isSource: comp.type === "Source",
+        isSource: !!comp.def.delivers,
       };
       this.items.push(item);
       this.byComp.set(comp, item);
@@ -182,10 +178,10 @@ class Results {
       }
       for (const x of v) maxAbs = Math.max(maxAbs, Math.abs(x));
       // the tag goes on the top-left terminal of a part in the net
-      const terminals = nodes.filter((n) => circuit.components.some((c) => !c.beingPlaced && (c.node1 === n || c.node2 === n)));
+      const terminals = nodes.filter((n) => circuit.components.some((c) => !c.beingPlaced && c.pins.includes(n)));
       let at = null;
       for (const n of terminals) if (!at || n.y < at.y || (n.y === at.y && n.x < at.x)) at = n;
-      const part = at ? circuit.components.find((c) => !c.beingPlaced && (c.node1 === at || c.node2 === at)) : null;
+      const part = at ? circuit.components.find((c) => !c.beingPlaced && c.pins.includes(at)) : null;
       this.nets.push({ index: j, name: String.fromCharCode(65 + j), v, at, part });
     });
     this.maxAbsV = maxAbs || 1;
@@ -364,8 +360,10 @@ class Results {
     const waveLabel = c.type === "Source" && c.waveform !== "DC";
     const out = this.tagSide(c);
 
-    // current flows from node1 to node2 inside the part when I > 0 (for sources: out of the + side)
-    const [p1, p2] = c.endPoints();
+    // the current the readout names flows into pin i and on to pin iTo when I > 0
+    const ends = c.endPoints();
+    const p1 = ends[c.def.readout.i];
+    const p2 = ends[c.def.readout.iTo];
     let dx = Math.sign(p2.x - p1.x);
     let dy = Math.sign(p2.y - p1.y);
     const flows = Math.abs(I) > 1e-12;
@@ -968,7 +966,7 @@ class Results {
     const st = this.transient ? this.statsOf(it) : null;
     push();
     textSize(12);
-    const title = `${it.name} · ${TYPE_NAMES[c.type]} ${this.valueText(c)}`;
+    const title = `${it.name} · ${c.def.name} ${this.valueText(c)}`;
     const sub = this.transient ? `at t = ${eng(this.t, "s", 4)}` : "DC operating point";
     const colW = [64, 96, 76, 76, 76];
     const w = this.transient ? colW.reduce((a, b) => a + b) + 20 : Math.max(220, textWidth(title) + 24);

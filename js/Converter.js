@@ -45,14 +45,15 @@ class Converter {
 
     for (const comp of this.circ.components) {
       if (comp.beingPlaced) continue;
-      const node1 = netOf.get(comp.node1);
-      const node2 = netOf.get(comp.node2);
-      if (node1 !== undefined) comp.node1.label(node1);
-      if (node2 !== undefined) comp.node2.label(node2);
+      // the net of each of its pins
+      const nets = comp.pins.map((node) => netOf.get(node));
+      comp.pins.forEach((node, k) => {
+        if (nets[k] !== undefined) node.label(nets[k]);
+      });
 
       comp.element = null;
-      if (node1 !== undefined && node2 !== undefined) {
-        const el = makeElement(comp, [node1, node2]);
+      if (nets.every((n) => n !== undefined)) {
+        const el = makeElement(comp, nets);
         if (el) {
           g.addElement(el);
           comp.element = el;

@@ -132,6 +132,17 @@ class Simulator {
     for (const el of this.elements) for (const i of el.pinCurrents(x, step)) flat.push(i);
   }
 
+  // voltage at pin k of an element in saved step s
+  pinVoltage(el, k, s) {
+    const r = el.rows[k];
+    return r >= 0 ? this.flat[s * this.stride + r] : 0;
+  }
+
+  // current flowing into an element at pin k in saved step s
+  pinCurrent(el, k, s) {
+    return this.flat[s * this.stride + this.n + el.out + k];
+  }
+
   // every element writes its entries, then the system is solved. Returns null if it can't be.
   solveStep(step) {
     const s = new Stamper(this.n);
@@ -150,7 +161,11 @@ class Simulator {
     const result = this.solveStep(step);
     if (!result) return [];
     this.solution = result;
-    this.outputs = this.elements.map((el) => el.pinCurrents(result, step));
+    // saved like a single time step, so results are read the same way
+    this.flat = [];
+    this.save(result, step);
+    this.timeList = [0];
+    this.numPoints = 1;
     for (let i = 0; i < this.g.size - 1; i++) {
       console.log(`The voltage at vertex ${String.fromCharCode(i + 66)} relative to vertex A is ${result[i]}`);
     }

@@ -155,45 +155,34 @@ void runSimulation(float maxTime, float dt) {
     return;
   }
 
-  if (sim.staticCircuit) {
-    //voltage and current of each part
-    for (Component comp : c.components) {
-      Element el = comp.element;
-      if (comp.beingPlaced || el == null) continue;
-      comp.voltage = (float) el.voltageAcross(solution);
-      comp.current = (float) sim.outputs[sim.elements.indexOf(el)][0];//through the part from node1 to node2
-      comp.simulated = true;
+  //every part's voltage and current over time (one value for a DC circuit): the ones its
+  //readout in Parts.pde names
+  int N = sim.resultList.size();
+  for (Component comp : c.components) {
+    Element el = comp.element;
+    if (comp.beingPlaced || el == null) continue;
+    PartDef def = partDef(comp.type);
+    comp.voltages = new ArrayList<Float>();
+    comp.currents = new ArrayList<Float>();
+    comp.times = new ArrayList<Float>();
+    for (int k = 0; k < N; k++) {
+      comp.voltages.add((float) (sim.pinVoltage(el, def.readV[0], k) - sim.pinVoltage(el, def.readV[1], k)));
+      comp.currents.add((float) sim.pinCurrent(el, def.readI, k));
+      comp.times.add((float) sim.timeList.get(k).doubleValue());
     }
-    results.build(sim, c, solution);
-    results.hidden = false;
-  } else {
-    //if time based circuit
-    for (Component comp : c.components) {
-      //loop through components
-      Element el = comp.element;
-      if (comp.beingPlaced || el == null) continue;
-      comp.voltages = new ArrayList<Float>();
-      comp.currents = new ArrayList<Float>();
-      comp.times = new ArrayList<Float>();
-      int iter = 0;
-      //loop through time in simulation
-      for (double[] result : sim.resultList) {
-        //voltage of the component is the difference between its two nodes
-        comp.voltages.add((float) el.voltageAcross(result));
-        //current through the part from node1 to node2, saved by the simulator
-        comp.currents.add((float) result[sim.n + el.out]);
-        comp.times.add((float)sim.timeList.get(iter).doubleValue());
-        iter++;
-      }
-
-      //set values for component
+    if (sim.staticCircuit) {
+      comp.voltage = comp.voltages.get(0);
+      comp.current = comp.currents.get(0);
+      comp.simulated = true;
+      comp.simulatedTransient = false;
+    } else {
       comp.simulatedTransient = true;
       comp.simulated = false;
     }
-    results.build(sim, c, null);
-    results.hidden = false;
-    if (sim.hitLimit) setStatus("Data point limit reached: simulation stopped at " + eng(sim.timeList.get(sim.timeList.size() - 1), "s"));
   }
+  results.build(sim, c, sim.staticCircuit ? solution : null);
+  results.hidden = false;
+  if (!sim.staticCircuit && sim.hitLimit) setStatus("Data point limit reached: simulation stopped at " + eng(sim.timeList.get(sim.timeList.size() - 1), "s"));
 }
 
 void mousePressed() {

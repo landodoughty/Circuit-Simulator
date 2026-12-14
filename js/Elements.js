@@ -322,22 +322,3 @@ function waveJumps(waveform, freq, t0, t1) {
   if (waveform === "Sawtooth") return Math.floor(freq * t1 + 0.5) !== Math.floor(freq * t0 + 0.5);
   return false;
 }
-
-//----------------------------------------------------------------------------------------------------
-
-// the element for a drawn component whose pins are on the given nets
-function makeElement(comp, nets) {
-  switch (comp.type) {
-    case "Resistor":
-      return new ResistorElement(comp, nets, comp.value);
-    case "Source":
-      return new VoltageSourceElement(comp, nets, {
-        waveform: comp.waveform, value: comp.value, frequency: comp.frequency, offset: comp.offset,
-      });
-    case "Capacitor":
-      return new CapacitorElement(comp, nets, comp.value, comp.startingValue);
-    case "Inductor":
-      return new InductorElement(comp, nets, comp.value, comp.startingValue);
-  }
-  return null; // drawn but not simulated
-}

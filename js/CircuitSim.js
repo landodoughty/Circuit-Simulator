@@ -178,17 +178,35 @@ function runSimulation(maxTime, dt) {
     return;
   }
 
-  const placed = circuit.components.filter((comp) => !comp.beingPlaced);
-
-  if (sim.staticCircuit) {
-    // voltage and current of each part
-    for (const comp of placed) {
-      const el = comp.element;
-      if (!el) continue;
-      comp.voltage = el.voltageAcross(solution);
-      comp.current = sim.outputs[sim.elements.indexOf(el)][0]; // through the part from node1 to node2
-      comp.simulated = true;
+  // every part's voltage and current over time (one value for a DC circuit): the ones its
+  // readout in Parts.js names
+  const N = sim.numPoints;
+  for (const comp of circuit.components) {
+    const el = comp.element;
+    if (comp.beingPlaced || !el) continue;
+    const ro = comp.def.readout;
+    const voltages = new Float64Array(N);
+    const currents = new Float64Array(N);
+    const times = new Float64Array(N);
+    for (let k = 0; k < N; k++) {
+      voltages[k] = sim.pinVoltage(el, ro.v[0], k) - sim.pinVoltage(el, ro.v[1], k);
+      currents[k] = sim.pinCurrent(el, ro.i, k);
+      times[k] = sim.timeList[k];
     }
+    if (sim.staticCircuit) {
+      comp.voltage = voltages[0];
+      comp.current = currents[0];
+      comp.simulated = true;
+      comp.simulatedTransient = false;
+    } else {
+      comp.voltages = voltages;
+      comp.currents = currents;
+      comp.times = times;
+      comp.simulatedTransient = true;
+      comp.simulated = false;
+    }
+  }
+  if (sim.staticCircuit) {
     results.build(sim, circuit, solution);
     results.hidden = false;
     setStatus("");
@@ -196,37 +214,6 @@ function runSimulation(maxTime, dt) {
   }
 
   // time based circuit
-  const stride = sim.stride;
-  const N = sim.numPoints;
-  const flat = sim.flat;
-  for (const comp of placed) {
-    const el = comp.element;
-    if (!el) continue;
-    const r1 = el.rows[0];
-    const r2 = el.rows[1];
-    const voltages = new Float64Array(N);
-    const currents = new Float64Array(N);
-    const times = new Float64Array(N);
-
-    // loop through time in simulation
-    for (let k = 0; k < N; k++) {
-      const base = k * stride;
-      // voltage of component is the difference between its two nodes
-      let voltage = 0;
-      if (r1 >= 0) voltage += flat[base + r1];
-      if (r2 >= 0) voltage -= flat[base + r2];
-      voltages[k] = voltage;
-      // current through the part from node1 to node2, saved by the simulator
-      currents[k] = flat[base + sim.n + el.out];
-      times[k] = sim.timeList[k];
-    }
-
-    comp.voltages = voltages;
-    comp.currents = currents;
-    comp.times = times;
-    comp.simulatedTransient = true;
-    comp.simulated = false;
-  }
   results.build(sim, circuit);
   results.hidden = false;
 

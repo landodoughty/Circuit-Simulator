@@ -8,10 +8,7 @@ let showJunction = true;
 let showLabel = true;
 let showCrosshair = false;
 
-// components that can be drawn but not simulated (add them to COMPONENT_TYPES to get a button)
-const UNVALUED_TYPES = ["Diode", "Switch", "Voltmeter", "Ammeter"];
-const COMPONENT_TYPES = ["Source", "Resistor", "Capacitor", "Inductor"];
-const UNITS = { Source: "V", Resistor: "Ω", Capacitor: "F", Inductor: "H" };
+// the kinds of parts are described in Parts.js
 const START_UNITS = { Capacitor: "V", Inductor: "A" };
 
 // snap a coordinate to the grid
@@ -254,7 +251,7 @@ class Circuit {
       this.placing = comp;
       comp.followMouse();
     };
-    if (UNVALUED_TYPES.includes(type)) {
+    if (PARTS[type].noValues) {
       begin(null);
       return;
     }
@@ -278,7 +275,7 @@ class Circuit {
 
   // one dialog with all of a part's settings; comp is the part being edited, or null for a new one
   partDialog(type, comp, done) {
-    const noun = PART_INFO[type] ? PART_INFO[type].noun : type.toLowerCase();
+    const noun = PARTS[type].noun;
     const positive = (v) => (v > 0 ? null : "Must be more than 0");
     const fields = [];
     let summary = null;
@@ -425,10 +422,8 @@ class Circuit {
     const gx = snap(worldMouseX());
     const gy = snap(worldMouseY());
     const wires = [];
-    [comp.node1, comp.node2].forEach((node, endIndex) => {
-      const shared = this.components.some(
-        (other) => other !== comp && !other.beingPlaced && (other.node1 === node || other.node2 === node)
-      );
+    comp.pins.forEach((node, endIndex) => {
+      const shared = this.components.some((other) => other !== comp && !other.beingPlaced && other.pins.includes(node));
       if (shared) return; // stays connected to the other component instead
       for (const curve of this.curves) {
         if (curve.active) continue;
@@ -501,10 +496,9 @@ class Circuit {
   dropComponent() {
     const { comp, wires } = this.moveState;
     this.moveState = null;
-    const oldNodes = [comp.node1, comp.node2];
+    const oldNodes = comp.pins;
     const newNodes = comp.endPoints().map((p) => this.addNode(p.x, p.y));
-    comp.node1 = newNodes[0];
-    comp.node2 = newNodes[1];
+    comp.pins = newNodes;
     // move attached wires over to the new nodes
     for (const w of wires) {
       const newNode = newNodes[w.endIndex];
@@ -546,7 +540,7 @@ class Circuit {
   editHovered() {
     if (!this.isIdle()) return false;
     const comp = this.componentAtMouse();
-    if (!comp || UNVALUED_TYPES.includes(comp.type)) return false;
+    if (!comp || PARTS[comp.type].noValues) return false;
     this.partDialog(comp.type, comp, (vals) => {
       this.applyValues(comp, vals);
       this.invalidateResults();
@@ -603,7 +597,7 @@ class Circuit {
 
   deleteComponent(comp) {
     this.components.splice(this.components.indexOf(comp), 1);
-    for (const node of [comp.node1, comp.node2]) {
+    for (const node of comp.pins) {
       node.numConnections--;
       this.removeIfOrphan(node);
     }
@@ -828,8 +822,7 @@ class Component {
     this.rotation = 0;
     this.beingPlaced = true;
     this.element = null; // its part in the last simulation (Elements.js)
-    this.node1 = null;
-    this.node2 = null;
+    this.pins = []; // the node at each of its pins (Parts.js says where they are)
 
     // simulation results
     this.simulated = false; // static result
@@ -842,35 +835,47 @@ class Component {
     this.designator = ""; // R1, C2, V1... given when simulated
   }
 
+  get def() {
+    return PARTS[this.type];
+  }
+
+  // first and second node (the two ends of a two pin part)
+  get node1() {
+    return this.pins[0];
+  }
+  set node1(n) {
+    this.pins[0] = n;
+  }
+  get node2() {
+    return this.pins[1];
+  }
+  set node2(n) {
+    this.pins[1] = n;
+  }
+
   // move to the grid point under the mouse (only while being placed)
   followMouse() {
     this.x = snap(worldMouseX());
     this.y = snap(worldMouseY());
   }
 
-  // positions of node1 and node2 for the current position and rotation
+  // positions of its pins for the current position and rotation
   endPoints() {
-    const r = ((this.rotation % 360) + 360) % 360;
-    const { x, y } = this;
-    if (r === 0) return [{ x: x + 50, y }, { x: x - 50, y }];
-    if (r === 90) return [{ x, y: y + 50 }, { x, y: y - 50 }];
-    if (r === 180) return [{ x: x - 50, y }, { x: x + 50, y }];
-    return [{ x, y: y - 50 }, { x, y: y + 50 }];
+    return this.def.pins.map(([px, py]) => rotatePin(px, py, this.x, this.y, this.rotation));
   }
 
-  // place and add nodes at both ends
+  // place and add a node at every pin
   place() {
     this.beingPlaced = false;
-    const [p1, p2] = this.endPoints();
-    this.node1 = circuit.addNode(p1.x, p1.y);
-    this.node2 = circuit.addNode(p2.x, p2.y);
+    this.pins = this.endPoints().map((p) => circuit.addNode(p.x, p.y));
   }
 
   isHovered() {
     const dx = Math.abs(worldMouseX() - this.x);
     const dy = Math.abs(worldMouseY() - this.y);
-    if (this.rotation % 180 === 0) return dx < 40 && dy < 25;
-    return dx < 25 && dy < 40;
+    const [w, h] = this.def.box;
+    if (this.rotation % 180 === 0) return dx < w && dy < h;
+    return dx < h && dy < w;
   }
 
   // ----- drawing -----
@@ -919,85 +924,7 @@ class Component {
     strokeWeight(2);
     noFill();
 
-    switch (this.type) {
-      case "Source":
-        if (this.waveform === "DC") {
-          // battery symbol
-          line(-50, 0, -5, 0);
-          line(50, 0, 5, 0);
-          line(-5, -30, -5, 30);
-          line(5, -20, 5, 20);
-        } else {
-          // circle with the shape of the wave inside (kept upright)
-          line(-50, 0, -25, 0);
-          line(50, 0, 25, 0);
-          circle(0, 0, 50);
-          push();
-          rotate(radians(-this.rotation));
-          beginShape();
-          for (const [px, py] of waveGlyph(this.waveform)) vertex(px, py);
-          endShape();
-          pop();
-        }
-        // plus sign on the node2 side
-        line(-20, -25, -10, -25);
-        line(-15, -20, -15, -30);
-        break;
-
-      case "Resistor": {
-        const h = 12;
-        line(-50, 0, -24, 0);
-        line(50, 0, 24, 0);
-        for (let i = -24; i < 24; i += 12) {
-          line(i, 0, i + 3, h);
-          line(i + 9, -h, i + 3, h);
-          line(i + 9, -h, i + 12, 0);
-        }
-        break;
-      }
-
-      case "Capacitor":
-        line(-50, 0, -5, 0);
-        line(50, 0, 5, 0);
-        line(-5, -20, -5, 20);
-        line(5, -20, 5, 20);
-        break;
-
-      case "Inductor":
-        line(-50, 0, -30, 0);
-        line(50, 0, 30, 0);
-        for (let i = -30; i < 30; i += 15) {
-          arc(-i - 7.5, 0, 15, 30, 0, PI);
-        }
-        break;
-
-      case "Diode":
-        line(-50, 0, -15, 0);
-        line(50, 0, 15, 0);
-        line(-15, -15, -15, 15);
-        line(15, -15, 15, 15);
-        line(15, -15, -15, 0);
-        line(15, 15, -15, 0);
-        break;
-
-      case "Switch":
-        line(-50, 0, -15, 0);
-        line(50, 0, 15, 0);
-        line(15, -15, -15, 0);
-        break;
-
-      case "Voltmeter":
-      case "Ammeter":
-        circle(0, 0, 50);
-        line(-50, 0, -25, 0);
-        line(50, 0, 25, 0);
-        noStroke();
-        fill(0);
-        textAlign(CENTER, CENTER);
-        textSize(40);
-        text(this.type === "Voltmeter" ? "V" : "A", 0, 0);
-        break;
-    }
+    this.def.draw(this);
     pop();
   }
 }

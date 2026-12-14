@@ -19,7 +19,6 @@ class Simulator {
 
   //result of a static circuit
   double[] solution;
-  double[][] outputs;//pin currents of each element
 
   public Simulator(Graph graph) {
     g = graph;
@@ -137,6 +136,17 @@ class Simulator {
     return row;
   }
 
+  //voltage at pin k of an element in saved step s
+  double pinVoltage(Element el, int k, int s) {
+    int r = el.rows[k];
+    return r >= 0 ? resultList.get(s)[r] : 0;
+  }
+
+  //current flowing into an element at pin k in saved step s
+  double pinCurrent(Element el, int k, int s) {
+    return resultList.get(s)[n + el.out + k];
+  }
+
   //every element writes its entries, then the system is solved. Returns null if it can't be.
   double[] solveStep(Step step) {
     Stamper s = new Stamper(n);
@@ -155,8 +165,11 @@ class Simulator {
     double[] result = solveStep(step);
     if (result == null) return new double[0];
     solution = result;
-    outputs = new double[elements.size()][];
-    for (int k = 0; k < elements.size(); k++) outputs[k] = elements.get(k).pinCurrents(result, step);
+    //saved like a single time step, so results are read the same way
+    resultList = new ArrayList<double[]>();
+    resultList.add(save(result, step));
+    timeList = new ArrayList<Double>();
+    timeList.add((double) 0);
     for (int i = 0; i < g.size - 1; i++) {
       println("The voltage at vertex " + (char) (i + 66) + " relative to vertex A is " + result[i]);
     }

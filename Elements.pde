@@ -350,14 +350,3 @@ boolean waveJumps(String waveform, double freq, double t0, double t1) {
   if (waveform.equals("Sawtooth")) return Math.floor(freq * t1 + 0.5) != Math.floor(freq * t0 + 0.5);
   return false;
 }
-
-//----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-
-//the element for a drawn component whose pins are on the given nets (null if it isn't simulated)
-Element makeElement(Component comp, int[] nets) {
-  if (comp.type.equals("Resistor")) return new ResistorElement(comp, nets, comp.value);
-  if (comp.type.equals("Source")) return new VoltageSourceElement(comp, nets, comp.waveform, comp.value, comp.frequency, comp.offset);
-  if (comp.type.equals("Capacitor")) return new CapacitorElement(comp, nets, comp.value, comp.startingValue);
-  if (comp.type.equals("Inductor")) return new InductorElement(comp, nets, comp.value, comp.startingValue);
-  return null;
-}
